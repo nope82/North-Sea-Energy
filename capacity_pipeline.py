@@ -166,7 +166,13 @@ def extract_battery(df, node):
 
 
 def extract_electrolyser(df, node):
-    """Electrolyser conversions (the three configs). Header r7: Type | Net max capacity | units | eff."""
+    """Electrolyser conversions (the three configs).
+
+    PEMMDB electrolyser capacity is provided as electrical input power (MW_e).
+    Tulipa conversion asset capacity is interpreted on the produced carrier side, so
+    we store MW_h2 = MW_e * efficiency and keep efficiency separately for dispatch.
+    Header r7: Type | Net max capacity | units | eff.
+    """
     rows = []
     hdr = _find_header_row(df, ["type", "net maximum capacity", "average efficiency"])
     if hdr is None:
@@ -179,9 +185,16 @@ def extract_electrolyser(df, node):
         label = df.iloc[r, 0]
         if not isinstance(label, str) or "electrolyser" not in label.lower():
             continue
-        cap = _num(df.iloc[r, 2]); eff = _num(df.iloc[r, 4])
-        if cap is None or cap <= 0:
+        cap_mw_e = _num(df.iloc[r, 2]); eff = _num(df.iloc[r, 4])
+        if cap_mw_e is None or cap_mw_e <= 0:
             continue
+        eff_for_cap = float(eff) if (eff is not None and 0 < eff <= 1) else 1.0
+        if eff is None or not (0 < eff <= 1):
+            config.note_approximation(
+                f"{node}: electrolyser row '{label}' has missing/invalid efficiency ({eff}); "
+                "assuming 1.0 for MW_e->MW_h2 capacity conversion."
+            )
+        cap_mw_h2 = cap_mw_e * eff_for_cap
         low = label.lower()
         tag = next((v for k, v in CONFIG_TAG.items() if k in low), common.slug(label))
         # e-market is the grid-connected electrolyser; mirror 2024 name for that one
@@ -189,8 +202,13 @@ def extract_electrolyser(df, node):
         if tag == "Z1":
             name = f"{node}_Electrolyser_Z1"
         rows.append(dict(node=node, asset=name, tulipa_type="conversion",
-                         carrier="hydrogen", capacity_mw=cap, efficiency=eff,
+                         carrier="hydrogen", capacity_mw=cap_mw_h2, capacity_mw_e=cap_mw_e,
+                         efficiency=eff,
                          config=tag, pemmdb_sheet="Electrolyser"))
+    config.note_assumption(
+        "Electrolyser capacity conversion: PEMMDB Net maximum capacity (MW_e) is converted to "
+        "Tulipa asset capacity in MW_h2 via row efficiency (capacity_mw = MW_e * efficiency)."
+    )
     return rows
 
 

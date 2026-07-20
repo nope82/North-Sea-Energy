@@ -537,6 +537,40 @@ def extract_offshore_hubs(year=None):
     return rows
 
 
+def extract_offshore_electrolysers(year=None):
+    """Extract offshore electrolyser rows from PEMMDB *_OFF files and fold to host onshore zones."""
+    year = year or config.SELECTED_YEAR
+    pem_dir = config.PEMMDB_DIR / str(year)
+    hosts = _hub_host_map(year)
+    rows = []
+    for hub, host in hosts.items():
+        if host not in config.ONSHORE_NODES:
+            continue
+        path = pem_dir / f"PEMMDB_{hub}_OFF_{config.SCENARIO}_{year}.xlsx"
+        if not path.exists():
+            continue
+        try:
+            xl = pd.ExcelFile(path)
+        except Exception:
+            continue
+        if "Electrolyser" not in xl.sheet_names:
+            continue
+        hub_rows = extract_electrolyser(_read(path, "Electrolyser"), hub)
+        for rr in hub_rows:
+            rr2 = dict(rr)
+            rr2["node"] = host
+            rr2["asset"] = rr2["asset"].replace(f"{hub}_Electrolyser", f"{host}_Electrolyser_{hub}")
+            rr2["pemmdb_sheet"] = "Electrolyser(hub)"
+            rows.append(rr2)
+    if rows:
+        mw_e = sum(float(r.get("capacity_mw_e") or 0.0) for r in rows)
+        config.note_assumption(
+            f"Offshore electrolyser capacities included from PEMMDB *_OFF files: "
+            f"{len(rows)} assets, {mw_e:.2f} MW_e, folded to host onshore zones."
+        )
+    return rows
+
+
 # ---------------------------------------------------------------- node driver
 SHEET_EXTRACTORS = [
     ("Thermal", extract_thermal),
@@ -578,6 +612,7 @@ def collect_capacities(nodes=None, year=None) -> pd.DataFrame:
             print(f"  [capacity] MISSING {path.name} — skipping {node}")
             continue
         all_rows += extract_node(path, node)
+    all_rows += extract_offshore_electrolysers(year)
     all_rows += extract_offshore_hubs(year)        # DK offshore hubs folded radially onto DKE1/DKW1
     df = pd.DataFrame(all_rows)
     config.note_assumption(

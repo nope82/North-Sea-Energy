@@ -375,7 +375,13 @@ def extract_battery(df, node):
 
 
 def extract_electrolyser(df, node):
-    """Electrolyser conversions (the three configs). Header r7: Type | Net max capacity | units | eff."""
+    """Electrolyser conversions (the three configs).
+
+    PEMMDB electrolyser capacity is provided as electrical input power (MW_e).
+    Tulipa conversion asset capacity is interpreted on the produced carrier side, so
+    we store MW_h2 = MW_e * efficiency and keep efficiency separately for dispatch.
+    Header r7: Type | Net max capacity | units | eff.
+    """
     rows = []
     hdr = _find_header_row(df, ["type", "net maximum capacity", "average efficiency"])
     if hdr is None:
@@ -388,9 +394,16 @@ def extract_electrolyser(df, node):
         label = df.iloc[r, 0]
         if not isinstance(label, str) or "electrolyser" not in label.lower():
             continue
-        cap = _num(df.iloc[r, 2]); eff = _num(df.iloc[r, 4])
-        if cap is None or cap <= 0:
+        cap_mw_e = _num(df.iloc[r, 2]); eff = _num(df.iloc[r, 4])
+        if cap_mw_e is None or cap_mw_e <= 0:
             continue
+        eff_for_cap = float(eff) if (eff is not None and 0 < eff <= 1) else 1.0
+        if eff is None or not (0 < eff <= 1):
+            config.note_approximation(
+                f"{node}: electrolyser row '{label}' has missing/invalid efficiency ({eff}); "
+                "assuming 1.0 for MW_e->MW_h2 capacity conversion."
+            )
+        cap_mw_h2 = cap_mw_e * eff_for_cap
         low = label.lower()
         tag = next((v for k, v in CONFIG_TAG.items() if k in low), common.slug(label))
         # e-market is the grid-connected electrolyser; mirror 2024 name for that one
@@ -398,8 +411,13 @@ def extract_electrolyser(df, node):
         if tag == "Z1":
             name = f"{node}_Electrolyser_Z1"
         rows.append(dict(node=node, asset=name, tulipa_type="conversion",
-                         carrier="hydrogen", capacity_mw=cap, efficiency=eff,
+                         carrier="hydrogen", capacity_mw=cap_mw_h2, capacity_mw_e=cap_mw_e,
+                         efficiency=eff,
                          config=tag, pemmdb_sheet="Electrolyser"))
+    config.note_assumption(
+        "Electrolyser capacity conversion: PEMMDB Net maximum capacity (MW_e) is converted to "
+        "Tulipa asset capacity in MW_h2 via row efficiency (capacity_mw = MW_e * efficiency)."
+    )
     return rows
 
 
@@ -728,6 +746,40 @@ def extract_offshore_hubs(year=None):
     return rows
 
 
+def extract_offshore_electrolysers(year=None):
+    """Extract offshore electrolyser rows from PEMMDB *_OFF files and fold to host onshore zones."""
+    year = year or config.SELECTED_YEAR
+    pem_dir = config.PEMMDB_DIR / str(year)
+    hosts = _hub_host_map(year)
+    rows = []
+    for hub, host in hosts.items():
+        if host not in config.ONSHORE_NODES:
+            continue
+        path = pem_dir / f"PEMMDB_{hub}_OFF_{config.SCENARIO}_{year}.xlsx"
+        if not path.exists():
+            continue
+        try:
+            xl = pd.ExcelFile(path)
+        except Exception:
+            continue
+        if "Electrolyser" not in xl.sheet_names:
+            continue
+        hub_rows = extract_electrolyser(_read(path, "Electrolyser"), hub)
+        for rr in hub_rows:
+            rr2 = dict(rr)
+            rr2["node"] = host
+            rr2["asset"] = rr2["asset"].replace(f"{hub}_Electrolyser", f"{host}_Electrolyser_{hub}")
+            rr2["pemmdb_sheet"] = "Electrolyser(hub)"
+            rows.append(rr2)
+    if rows:
+        mw_e = sum(float(r.get("capacity_mw_e") or 0.0) for r in rows)
+        config.note_assumption(
+            f"Offshore electrolyser capacities included from PEMMDB *_OFF files: "
+            f"{len(rows)} assets, {mw_e:.2f} MW_e, folded to host onshore zones."
+        )
+    return rows
+
+
 # ---------------------------------------------------------------- node driver
 SHEET_EXTRACTORS = [
     ("Thermal", extract_thermal),
@@ -770,6 +822,7 @@ def collect_capacities(nodes=None, year=None) -> pd.DataFrame:
             print(f"  [capacity] MISSING {path.name} — skipping {node}")
             continue
         all_rows += extract_node(path, node)
+    all_rows += extract_offshore_electrolysers(year)
     all_rows += extract_offshore_hubs(year)        # DK offshore hubs folded radially onto DKE1/DKW1
     df = pd.DataFrame(all_rows)
     config.note_assumption(

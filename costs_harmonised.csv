@@ -1,0 +1,29 @@
+asset,target_year,value_original,currency_base_year_original,value_2024_eur_real,conversion_factor,fom_2024_eur_per_mw_a,economic_lifetime_y,technical_lifetime_y,discount_rate_real,source,confidence
+Solar_Rooftop,2030,840046,2020,1029966.0043314501,1.2260828625235405,13119.086629001884,40,40,0.04,"Technology data, Generation of Electricity and Distrift Heating",MEDIUM
+Solar_Rooftop,2035,769584.5,2020,943574.3667137476,1.2260828625235405,12444.741054613936,40,40,0.04,"Technology data, Generation of Electricity and Distrift Heating",MEDIUM
+Solar_Rooftop,2040,699123,2020,857182.7290960453,1.2260828625235405,11770.395480225989,40,40,0.04,"Technology data, Generation of Electricity and Distrift Heating",MEDIUM
+Solar_Rooftop,2050,635813,2020,779559.4230696799,1.2260828625235405,10912.137476459511,40,40,0.04,"Technology data, Generation of Electricity and Distrift Heating",MEDIUM
+Solar_Photovoltaic,2030,380000,2020,465911.4877589454,1.2260828625235405,11647.787193973634,40,40,0.04,"Technology data, Generation of Electricity and Distrift Heating",MEDIUM
+Solar_Photovoltaic,2035,350000,2020,429129.0018832392,1.2260828625235405,10789.529190207157,40,40,0.04,"Technology data, Generation of Electricity and Distrift Heating",MEDIUM
+Solar_Photovoltaic,2040,320000,2020,392346.51600753295,1.2260828625235405,9931.271186440677,40,40,0.04,"Technology data, Generation of Electricity and Distrift Heating",MEDIUM
+Solar_Photovoltaic,2050,290000,2020,355564.03013182676,1.2260828625235405,9073.0131826742,40,40,0.04,"Technology data, Generation of Electricity and Distrift Heating",MEDIUM
+Wind_Onshore,2030,1146644,2020,1405880.5578154426,1.2260828625235405,20430.218738229756,30,30,0.04,"Technology data, Generation of Electricity and Distrift Heating",HIGH
+Wind_Onshore,2035,1128167,2020,1383226.224764595,1.2260828625235405,20002.315819209038,30,30,0.04,"Technology data, Generation of Electricity and Distrift Heating",HIGH
+Wind_Onshore,2040,1109690,2020,1360571.8917137478,1.2260828625235405,19574.412900188323,30,30,0.04,"Technology data, Generation of Electricity and Distrift Heating",HIGH
+Wind_Onshore,2050,1090288,2020,1336783.4320150658,1.2260828625235405,19129.34482109228,30,30,0.04,"Technology data, Generation of Electricity and Distrift Heating",HIGH
+Wind_Offshore,2030,2382000,2023,2443938.3815302183,1.0260026790639036,55404.1446694508,30,30,0.04,Technology catalogue offshore wind consultation draft,MEDIUM
+Wind_Offshore,2035,2261500,2023,2320305.058703018,1.0260026790639036,50274.13127413128,30,30,0.04,Technology catalogue offshore wind consultation draft,MEDIUM
+Wind_Offshore,2040,2141000,2023,2196671.7358758175,1.0260026790639036,45144.11787881176,30,30,0.04,Technology catalogue offshore wind consultation draft,MEDIUM
+Wind_Offshore,2050,1980000,2023,2031485.3045465292,1.0260026790639036,42066.10984162005,30,30,0.04,Technology catalogue offshore wind consultation draft,MEDIUM
+Gas_OCGT_new,2030,467883,2020,573663.3279661017,1.2260828625235405,10098.018455743879,25,25,0.04,"Technology data, Generation of Electricity and Distrift Heating",HIGH
+Gas_OCGT_new,2035,459908,2020,563885.3171374764,1.2260828625235405,9993.188370998118,25,25,0.04,"Technology data, Generation of Electricity and Distrift Heating",HIGH
+Gas_OCGT_new,2040,451933,2020,554107.3063088512,1.2260828625235405,9888.358286252354,25,25,0.04,"Technology data, Generation of Electricity and Distrift Heating",HIGH
+Gas_OCGT_new,2050,435983,2020,534551.2846516008,1.2260828625235405,9677.472033898304,25,25,0.04,"Technology data, Generation of Electricity and Distrift Heating",HIGH
+Gas_CCGT_new,2030,882599,2020,1082139.5083804142,1.2260828625235405,36245.46158192091,25,25,0.04,"Technology data, Generation of Electricity and Distrift Heating",HIGH
+Gas_CCGT_new,2035,874624,2020,1072361.497551789,1.2260828625235405,35658.780932203386,25,25,0.04,"Technology data, Generation of Electricity and Distrift Heating",HIGH
+Gas_CCGT_new,2040,866649,2020,1062583.4867231639,1.2260828625235405,35072.10028248587,25,25,0.04,"Technology data, Generation of Electricity and Distrift Heating",HIGH
+Gas_CCGT_new,2050,850698,2020,1043026.2389830508,1.2260828625235405,33898.73898305085,25,25,0.04,"Technology data, Generation of Electricity and Distrift Heating",HIGH
+Nuclear,2030,,2024 EUR (chosen directly),8000000,1.0,120000,30,60,0.04,IEA Path to a New Era for Nuclear Energy (2025) + European FOAK bracket; pragmatic midpoint,LOW
+Nuclear,2035,,2024 EUR (chosen directly),7250000,1.0,120000,30,60,0.04,IEA Path to a New Era for Nuclear Energy (2025) + European FOAK bracket; pragmatic midpoint,LOW
+Nuclear,2040,,2024 EUR (chosen directly),6500000,1.0,120000,30,60,0.04,IEA Path to a New Era for Nuclear Energy (2025) + European FOAK bracket; pragmatic midpoint,LOW
+Nuclear,2050,,2024 EUR (chosen directly),5500000,1.0,120000,30,60,0.04,IEA Path to a New Era for Nuclear Energy (2025) + European FOAK bracket; pragmatic midpoint,LOW

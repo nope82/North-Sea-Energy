@@ -11,8 +11,9 @@ import guardrails
 
 def main():
     print("=" * 70)
-    print("TYNDP 2026 -> Tulipa  |  scenario:", config.SCENARIO,
-          "| year:", config.SELECTED_YEAR)
+    print("TYNDP 2026 -> Tulipa  |  scenario:", getattr(config, "TYNDP_SCENARIO", "NT"),
+          "| capacities:", config.SCENARIO, "| year:", config.SELECTED_YEAR)
+    print("Output folder:", config.OUTPUT_DIR.name)
     print("Data folder:", config.DATA_2026)
     print("=" * 70)
 

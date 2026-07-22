@@ -109,6 +109,48 @@ def build_cost_table(cap_df: pd.DataFrame, year=None) -> pd.DataFrame:
             config.note_assumption(
                 f"{asset}: H2-fired plant as CONVERSION with endogenous H2 price "
                 f"(SRMC=VO&M only; eff={eff:.3f} on the output flow; no CO2).")
+        elif isinstance(fuel, str) and fuel == "Biofuel":
+            # Biofuel-converted thermal units (split in capacity_pipeline from the PEMMDB
+            # 'Number of biofuel units' columns). Efficiency/VoM come from the HOST plant's
+            # CommonData row (host_fuel + type); biofuel EF = 0 (biogenic - the CO2 workbook
+            # carries no biofuel row, and methodology Table 24 ranks Biofuels as a renewable
+            # tier). Price: the per-unit 'Custom biofuel price' (EUR/net GJ, Danish nodes)
+            # where given, else config.BIOFUEL_PRICE_EUR_PER_GJ (TUNABLE - no TYNDP-published
+            # biofuel commodity price exists; default chosen for Table-24 rank-4 placement:
+            # below gas-with-CO2, above nuclear). Co-firing rows (usage < 100%) blend the
+            # host fuel price and keep the prorated host CO2 on the fossil energy share.
+            host = str(_g(r.get("host_fuel")) or "")
+            info = cd_norm.get(_norm(host, ftype), {})
+            eff = eff or _g(info.get("efficiency")) or 1.0
+            vom = _g(info.get("vom")) or 0.0
+            use = _g(r.get("bio_use_frac"))
+            use = 1.0 if use is None else min(max(float(use), 0.0), 1.0)
+            fp_bio = _g(r.get("biofuel_price_gj"))
+            if fp_bio is None:
+                fp_bio = config.BIOFUEL_PRICE_EUR_PER_GJ
+                config.note_approximation(
+                    f"{asset}: no PEMMDB custom biofuel price -> default "
+                    f"{config.BIOFUEL_PRICE_EUR_PER_GJ:.1f} EUR/GJ (tunable knob; T5 publishes "
+                    "no biofuel commodity price; value chosen for Table-24 rank-4 merit order).")
+            fp_host, emis_host = 0.0, 0.0
+            if use < 1.0:
+                fp_host = fuel_price.get(common.FUEL_PRICE_LABEL.get(host, host))
+                if fp_host is None:
+                    config.note_approximation(
+                        f"{asset}: co-firing host fuel '{host}' has no price row -> host fuel "
+                        "term 0 (flagged).")
+                    fp_host = 0.0
+                emis_host = co2_factor_norm.get(_norm(host, ftype))
+                if emis_host is None:
+                    emis_host = info.get("co2_factor")
+                emis_host = _g(emis_host) or 0.0
+            input_gj = config.GJ_PER_MWH / eff
+            fp = use * fp_bio + (1.0 - use) * fp_host
+            emis = (1.0 - use) * emis_host           # biogenic share carries zero EF
+            fuel_term = fp * input_gj
+            carbon_term = (emis / 1000.0) * input_gj * co2_price
+            srmc = vom + fuel_term + carbon_term
+            commodity = fuel_term
         elif isinstance(fuel, str) and fuel in common.FUEL_PRICE_LABEL:
             info = cd_norm.get(_norm(fuel, ftype), {})
             eff = eff or _g(info.get("efficiency")) or 1.0

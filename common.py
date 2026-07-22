@@ -44,20 +44,32 @@ def select_weather_column(df_data: pd.DataFrame, ws_label_row: pd.Series,
         if col.notna().sum() > 0 and col.abs().sum() > 0:
             populated.append(i)
     candidates = populated or ws_cols
-    # Canonical climate year first (config.CANONICAL_WS_LABEL, e.g. WS071 = ECE3_2035): keeps
-    # VRE/hydro (30 populated columns) on the SAME weather year as demand/heat/thermal (3 populated
-    # columns) — the 2026-07 input audit found the central-populated heuristic silently gave VRE
-    # WS076 (ECE3_2040, a materially windier year). Fallback = central populated column (old
-    # behaviour), flagged, for files that don't carry the canonical column.
-    canonical = getattr(config, "CANONICAL_WS_LABEL", None)
-    if canonical:
+    # Canonical climate realization first: config defines it as (model, projected year) — e.g.
+    # 2040 -> (ECE3, 2035) — and we TRANSLATE it into this file's own WS numbering (windows restart
+    # per horizon: WS001/031/061/091 = 2025/2030/2035/2045; CMR5 then ECE3 then MEHR blocks of 10).
+    # This keeps VRE/hydro (30 populated cols) on the SAME weather as demand/heat (3 populated
+    # cols), and makes nearest-horizon fallback files (e.g. IE00's 2035 PECD used for the 2040
+    # build) align BY CONSTRUCTION instead of by the old central-column coincidence.
+    model = getattr(config, "CANONICAL_MODEL", None)
+    projyear = getattr(config, "CANONICAL_PROJYEAR", None)
+    if model and projyear:
+        nums = {}
         for i in candidates:
-            if str(ws_label_row[i]).strip() == canonical:
-                config.note_approximation(config.WEATHER_TAG)
-                return i
+            m = WS_RE.match(str(ws_label_row[i]).strip())
+            if m:
+                nums[int(str(ws_label_row[i]).strip()[2:])] = i
+        if nums:
+            base = ((min(nums) - 1) // 30) * 30 + 1
+            start = getattr(config, "WS_WINDOW", {1: 2025, 31: 2030, 61: 2035, 91: 2045}).get(base)
+            midx = {"CMR5": 0, "ECE3": 1, "MEHR": 2}.get(model)
+            if start is not None and midx is not None and 0 <= projyear - start <= 9:
+                target = base + midx * 10 + (projyear - start)
+                if target in nums:
+                    config.note_approximation(config.WEATHER_TAG)
+                    return nums[target]
         config.note_approximation(
-            f"Weather column: canonical {canonical} not populated in this file -> fell back to the "
-            "central populated column (check climate-year alignment for this input).")
+            f"Weather column: canonical {model}_{projyear} not resolvable/populated in this file "
+            "-> fell back to the central populated column (check climate-year alignment).")
     chosen = candidates[len(candidates) // 2]  # central
     config.note_approximation(config.WEATHER_TAG)
     return chosen

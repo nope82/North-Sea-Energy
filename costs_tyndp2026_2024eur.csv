@@ -1,0 +1,121 @@
+tech_no,tech_name,source_id,source_name,base_price_year_currency,conversion_factor_to_2024eur,target_year,capex_2024eur,capex_unit,fom_2024eur_per_a,fom_unit,lifetime_years,capex_original,fom_original
+1,Rooftop PV (only residential),1,"Technology data, Generation of Electricity and Distrift Heating",2020,1.2260828625235405,2030,1029966.0043314501,€/MW,13119.086629001884,€/MW/a,40,840046,10700
+1,Rooftop PV (only residential),1,"Technology data, Generation of Electricity and Distrift Heating",2020,1.2260828625235405,2035,943574.3667137476,€/MW,12444.741054613936,€/MW/a,40,769584.5,10150
+1,Rooftop PV (only residential),1,"Technology data, Generation of Electricity and Distrift Heating",2020,1.2260828625235405,2040,857182.7290960453,€/MW,11770.395480225989,€/MW/a,40,699123,9600
+1,Rooftop PV (only residential),1,"Technology data, Generation of Electricity and Distrift Heating",2020,1.2260828625235405,2050,779559.4230696799,€/MW,10912.137476459511,€/MW/a,40,635813,8900
+2,Utility-scale PV,1,"Technology data, Generation of Electricity and Distrift Heating",2020,1.2260828625235405,2030,465911.4877589454,€/MW,11647.787193973634,€/MW/a,40,380000,9500
+2,Utility-scale PV,1,"Technology data, Generation of Electricity and Distrift Heating",2020,1.2260828625235405,2035,429129.0018832392,€/MW,10789.529190207157,€/MW/a,40,350000,8800
+2,Utility-scale PV,1,"Technology data, Generation of Electricity and Distrift Heating",2020,1.2260828625235405,2040,392346.51600753295,€/MW,9931.271186440677,€/MW/a,40,320000,8100
+2,Utility-scale PV,1,"Technology data, Generation of Electricity and Distrift Heating",2020,1.2260828625235405,2050,355564.03013182676,€/MW,9073.0131826742,€/MW/a,40,290000,7400
+3,"Utility-scale PV ground mounted, single axis tracking",1,"Technology data, Generation of Electricity and Distrift Heating",2020,1.2260828625235405,2030,551737.2881355932,€/MW,12751.26177024482,€/MW/a,40,450000,10400
+3,"Utility-scale PV ground mounted, single axis tracking",1,"Technology data, Generation of Electricity and Distrift Heating",2020,1.2260828625235405,2035,508824.3879472693,€/MW,12138.22033898305,€/MW/a,40,415000,9900
+3,"Utility-scale PV ground mounted, single axis tracking",1,"Technology data, Generation of Electricity and Distrift Heating",2020,1.2260828625235405,2040,465911.4877589454,€/MW,11525.17890772128,€/MW/a,40,380000,9400
+3,"Utility-scale PV ground mounted, single axis tracking",1,"Technology data, Generation of Electricity and Distrift Heating",2020,1.2260828625235405,2050,429129.0018832392,€/MW,11034.745762711864,€/MW/a,40,350000,9000
+4,Utility-Scale Battery Storage - 60 MW - 240 MWh,2,Annual Technology Baseline,Dollar 2022,1.09126718069058,2030,1504058.4231824595,€/MW,33685.23118819242,€/MW/a,30,1378267.8062678063,30867.996201329537
+4,Utility-Scale Battery Storage - 60 MW - 240 MWh,2,Annual Technology Baseline,Dollar 2022,1.09126718069058,2035,1396361.8558345346,€/MW,31087.124044800883,€/MW/a,30,1279578.3475783477,28487.17948717949
+4,Utility-Scale Battery Storage - 60 MW - 240 MWh,2,Annual Technology Baseline,Dollar 2022,1.09126718069058,2040,1288686.015308655,€/MW,28490.05324251162,€/MW/a,30,1180907.8822412158,26107.312440645775
+4,Utility-Scale Battery Storage - 60 MW - 240 MWh,2,Annual Technology Baseline,Dollar 2022,1.09126718069058,2050,1073413.096180668,€/MW,23297.98432013764,€/MW/a,30,983639.1263057931,21349.47768281102
+5,Residential Battery Storage - 5 kW - 12.5 kWh,2,Annual Technology Baseline,Dollar 2022,1.09126718069058,2030,3084353.2068712264,€/MW,74322.23849041371,€/MW/a,30,2826396.011396012,68106.36277302944
+5,Residential Battery Storage - 5 kW - 12.5 kWh,2,Annual Technology Baseline,Dollar 2022,1.09126718069058,2035,2891581.325755731,€/MW,69677.35767003843,€/MW/a,30,2649746.438746439,63849.95251661919
+5,Residential Battery Storage - 5 kW - 12.5 kWh,2,Annual Technology Baseline,Dollar 2022,1.09126718069058,2040,2698809.4446402364,€/MW,65032.47684966314,€/MW/a,30,2473096.8660968663,59593.54226020893
+5,Residential Battery Storage - 5 kW - 12.5 kWh,2,Annual Technology Baseline,Dollar 2022,1.09126718069058,2050,2313265.682409246,€/MW,55741.67886781029,€/MW/a,30,2119797.720797721,51079.77207977208
+6,Onshore wind,1,"Technology data, Generation of Electricity and Distrift Heating",2020,1.2260828625235405,2030,1405880.5578154426,€/MW,20430.218738229756,€/MW/a,30,1146644,16663
+6,Onshore wind,1,"Technology data, Generation of Electricity and Distrift Heating",2020,1.2260828625235405,2035,1383226.224764595,€/MW,20002.315819209038,€/MW/a,30,1128167,16314
+6,Onshore wind,1,"Technology data, Generation of Electricity and Distrift Heating",2020,1.2260828625235405,2040,1360571.8917137478,€/MW,19574.412900188323,€/MW/a,30,1109690,15965
+6,Onshore wind,1,"Technology data, Generation of Electricity and Distrift Heating",2020,1.2260828625235405,2050,1336783.4320150658,€/MW,19129.34482109228,€/MW/a,30,1090288,15602
+7,AC Radial Wind Offshore Fixed,9,Technology catalogue offshore wind consultation draft,2023,1.0260026790639036,2030,2443938.3815302183,€/MW,55404.1446694508,€/MW/a,,2382000,54000
+7,AC Radial Wind Offshore Fixed,9,Technology catalogue offshore wind consultation draft,2023,1.0260026790639036,2035,2320305.058703018,€/MW,50274.13127413128,€/MW/a,,2261500,49000
+7,AC Radial Wind Offshore Fixed,9,Technology catalogue offshore wind consultation draft,2023,1.0260026790639036,2040,2196671.7358758175,€/MW,45144.11787881176,€/MW/a,,2141000,44000
+7,AC Radial Wind Offshore Fixed,9,Technology catalogue offshore wind consultation draft,2023,1.0260026790639036,2050,2031485.3045465292,€/MW,42066.10984162005,€/MW/a,,1980000,41000
+8,DC Radial Wind Offshore Fixed,9,Technology catalogue offshore wind consultation draft,2023,1.0260026790639036,2030,3529449.2159798285,€/MW,34884.091088172725,€/MW/a,,3440000,34000
+8,DC Radial Wind Offshore Fixed,9,Technology catalogue offshore wind consultation draft,2023,1.0260026790639036,2035,3355028.760538965,€/MW,32832.08573004491,€/MW/a,,3270000,32000
+8,DC Radial Wind Offshore Fixed,9,Technology catalogue offshore wind consultation draft,2023,1.0260026790639036,2040,3180608.305098101,€/MW,30780.08037191711,€/MW/a,,3100000,30000
+8,DC Radial Wind Offshore Fixed,9,Technology catalogue offshore wind consultation draft,2023,1.0260026790639036,2050,2944627.6889134035,€/MW,28728.0750137893,€/MW/a,,2870000,28000
+9,Hub connected Wind Offshore Fixed,9,Technology catalogue offshore wind consultation draft,2023,1.0260026790639036,2030,2718907.0995193445,€/MW,51300.13395319518,€/MW/a,,2650000,50000
+9,Hub connected Wind Offshore Fixed,9,Technology catalogue offshore wind consultation draft,2023,1.0260026790639036,2035,2575266.7244503982,€/MW,48222.12591600347,€/MW/a,,2510000,47000
+9,Hub connected Wind Offshore Fixed,9,Technology catalogue offshore wind consultation draft,2023,1.0260026790639036,2040,2431626.3493814515,€/MW,45144.11787881176,€/MW/a,,2370000,44000
+9,Hub connected Wind Offshore Fixed,9,Technology catalogue offshore wind consultation draft,2023,1.0260026790639036,2050,2257205.893940588,€/MW,42066.10984162005,€/MW/a,,2200000,41000
+10,AC Radial Wind Offshore Floating,9,Technology catalogue offshore wind consultation draft,2023,1.0260026790639036,2030,3642309.510676858,€/MW,90288.23575762352,€/MW/a,,3550000,88000
+10,AC Radial Wind Offshore Floating,9,Technology catalogue offshore wind consultation draft,2023,1.0260026790639036,2035,3098528.0907729887,€/MW,69255.1808368135,€/MW/a,,3020000,67500
+10,AC Radial Wind Offshore Floating,9,Technology catalogue offshore wind consultation draft,2023,1.0260026790639036,2040,2554746.67086912,€/MW,48222.12591600347,€/MW/a,,2490000,47000
+10,AC Radial Wind Offshore Floating,9,Technology catalogue offshore wind consultation draft,2023,1.0260026790639036,2050,2318766.054684422,€/MW,41040.107162556145,€/MW/a,,2260000,40000
+11,DC Radial Wind Offshore Floating,9,Technology catalogue offshore wind consultation draft,2023,1.0260026790639036,2030,4637532.109368844,€/MW,93366.24379481524,€/MW/a,,4520000,91000
+11,DC Radial Wind Offshore Floating,9,Technology catalogue offshore wind consultation draft,2023,1.0260026790639036,2035,4052710.5823024195,€/MW,71307.1861949413,€/MW/a,,3950000,69500
+11,DC Radial Wind Offshore Floating,9,Technology catalogue offshore wind consultation draft,2023,1.0260026790639036,2040,3467889.055235994,€/MW,49248.12859506738,€/MW/a,,3380000,48000
+11,DC Radial Wind Offshore Floating,9,Technology catalogue offshore wind consultation draft,2023,1.0260026790639036,2050,3149828.2247261843,€/MW,42066.10984162005,€/MW/a,,3070000,41000
+12,Hub connected Wind Offshore Floating,9,Technology catalogue offshore wind consultation draft,2023,1.0260026790639036,2030,3549969.2695611063,€/MW,93366.24379481524,€/MW/a,,3460000,91000
+12,Hub connected Wind Offshore Floating,9,Technology catalogue offshore wind consultation draft,2023,1.0260026790639036,2035,3011317.863052557,€/MW,71307.1861949413,€/MW/a,,2935000,69500
+12,Hub connected Wind Offshore Floating,9,Technology catalogue offshore wind consultation draft,2023,1.0260026790639036,2040,2472666.4565440076,€/MW,49248.12859506738,€/MW/a,,2410000,48000
+12,Hub connected Wind Offshore Floating,9,Technology catalogue offshore wind consultation draft,2023,1.0260026790639036,2050,2236685.8403593097,€/MW,42066.10984162005,€/MW/a,,2180000,41000
+13,HVDC Cables Onshore,8,Technology catalogue electricity transmission consultation draft,2021,1.19152635431918,2030,4277.579612005857,€/MW/km,64.34242313323573,€/MW/km/a,,3590,54
+13,HVDC Cables Onshore,8,Technology catalogue electricity transmission consultation draft,2021,1.19152635431918,2035,4215.0244784041,€/MW/km,63.15089677891655,€/MW/km/a,,3537.5,53
+13,HVDC Cables Onshore,8,Technology catalogue electricity transmission consultation draft,2021,1.19152635431918,2040,4152.469344802343,€/MW/km,61.95937042459737,€/MW/km/a,,3485,52
+13,HVDC Cables Onshore,8,Technology catalogue electricity transmission consultation draft,2021,1.19152635431918,2050,4027.3590775988287,€/MW/km,60.76784407027819,€/MW/km/a,,3380,51
+14,HVDC Cables Offshore,8,Technology catalogue electricity transmission consultation draft,2021,1.19152635431918,2030,2466.4595534407026,€/MW/km,36.93731698389458,€/MW/km/a,,2070,31
+14,HVDC Cables Offshore,8,Technology catalogue electricity transmission consultation draft,2021,1.19152635431918,2035,2433.6925786969255,€/MW/km,36.34155380673499,€/MW/km/a,,2042.5,30.5
+14,HVDC Cables Offshore,8,Technology catalogue electricity transmission consultation draft,2021,1.19152635431918,2040,2400.925603953148,€/MW/km,35.7457906295754,€/MW/km/a,,2015,30
+14,HVDC Cables Offshore,8,Technology catalogue electricity transmission consultation draft,2021,1.19152635431918,2050,2335.391654465593,€/MW/km,34.55426427525622,€/MW/km/a,,1960,29
+15,Onshore HVDC Station,8,Technology catalogue electricity transmission consultation draft,2020,1.2260828625235405,2030,392346.51600753295,€/MW,5885.197740112994,€/MW/a,,320000,4800
+15,Onshore HVDC Station,8,Technology catalogue electricity transmission consultation draft,2020,1.2260828625235405,2035,367824.8587570621,€/MW,5517.372881355932,€/MW/a,,300000,4500
+15,Onshore HVDC Station,8,Technology catalogue electricity transmission consultation draft,2020,1.2260828625235405,2040,355564.03013182676,€/MW,5333.460451977401,€/MW/a,,290000,4350
+15,Onshore HVDC Station,8,Technology catalogue electricity transmission consultation draft,2020,1.2260828625235405,2050,331042.3728813559,€/MW,4965.635593220339,€/MW/a,,270000,4050
+16,Electrolysis Offshore AEC,11,Belgian Electricity System Blueprint for 2035-2050,2022,1.09126718069058,2030,2542652.5310090515,€/MW,101706.10124036206,€/MW/a,,2010000,69750
+16,Electrolysis Offshore AEC,11,Belgian Electricity System Blueprint for 2035-2050,2022,1.09126718069058,2035,1920630.238015421,€/MW,76825.20952061683,€/MW/a,,1870000,64912.5
+16,Electrolysis Offshore AEC,11,Belgian Electricity System Blueprint for 2035-2050,2022,1.09126718069058,2040,1298607.9450217902,€/MW,51944.31780087161,€/MW/a,,1725000,60075
+16,Electrolysis Offshore AEC,11,Belgian Electricity System Blueprint for 2035-2050,2022,1.09126718069058,2050,1156743.211532015,€/MW,46269.728461280596,€/MW/a,,1575000,55014.99999999999
+16,Electrolysis Offshore PEM,7 & 11,Pathway Databook (NSWPH),2021,1.19152635431918,2030,2394967.972181552,€/MW,83108.9632137628,€/MW/a,,2010000,69750
+16,Electrolysis Offshore PEM,7 & 11,Pathway Databook (NSWPH),2021,1.19152635431918,2035,2228154.282576867,€/MW,77344.95447474378,€/MW/a,,1870000,64912.5
+16,Electrolysis Offshore PEM,7 & 11,Pathway Databook (NSWPH),2021,1.19152635431918,2040,2055382.9612005856,€/MW,71580.94573572474,€/MW/a,,1725000,60075
+16,Electrolysis Offshore PEM,7 & 11,Pathway Databook (NSWPH),2021,1.19152635431918,2050,1876654.0080527086,€/MW,65551.82238286968,€/MW/a,,1575000,55014.99999999999
+17,AC cables onshore and offshore,8,Technology catalogue electricity transmission consultation draft,2020,1.2260828625235405,2030,5529.633709981167,€/MW/km,138.54736346516006,€/MW/km/a,,4510,113
+17,AC cables onshore and offshore,8,Technology catalogue electricity transmission consultation draft,2020,1.2260828625235405,2035,5296.677966101695,€/MW/km,132.41694915254237,€/MW/km/a,,4320,108
+17,AC cables onshore and offshore,8,Technology catalogue electricity transmission consultation draft,2020,1.2260828625235405,2040,5063.722222222223,€/MW/km,126.28653483992467,€/MW/km/a,,4130,103
+17,AC cables onshore and offshore,8,Technology catalogue electricity transmission consultation draft,2020,1.2260828625235405,2050,4597.810734463277,€/MW/km,115.2517890772128,€/MW/km/a,,3750,94
+18,Offshore HVDC Station incl. platform,8,Technology catalogue electricity transmission consultation draft,2020,1.2260828625235405,2030,919562.1468926554,€/MW,13793.43220338983,€/MW/a,,750000,11250
+18,Offshore HVDC Station incl. platform,8,Technology catalogue electricity transmission consultation draft,2020,1.2260828625235405,2035,882779.6610169491,€/MW,13241.694915254237,€/MW/a,,720000,10800
+18,Offshore HVDC Station incl. platform,8,Technology catalogue electricity transmission consultation draft,2020,1.2260828625235405,2040,845997.1751412429,€/MW,12689.957627118643,€/MW/a,,690000,10350
+18,Offshore HVDC Station incl. platform,8,Technology catalogue electricity transmission consultation draft,2020,1.2260828625235405,2050,772432.2033898305,€/MW,11586.483050847457,€/MW/a,,630000,9450
+19,Onshore AC Station,8,Technology catalogue electricity transmission consultation draft,2020,1.2260828625235405,2030,306520.7156308851,€/MW,4597.810734463277,€/MW/a,,250000,3750
+19,Onshore AC Station,8,Technology catalogue electricity transmission consultation draft,2020,1.2260828625235405,2035,294259.88700564974,€/MW,4413.8983050847455,€/MW/a,,240000,3600
+19,Onshore AC Station,8,Technology catalogue electricity transmission consultation draft,2020,1.2260828625235405,2040,281999.0583804143,€/MW,4229.985875706215,€/MW/a,,230000,3450
+19,Onshore AC Station,8,Technology catalogue electricity transmission consultation draft,2020,1.2260828625235405,2050,257477.4011299435,€/MW,3862.1610169491523,€/MW/a,,210000,3150
+20,Offshore AC Station incl. platform,8,Technology catalogue electricity transmission consultation draft,2020,1.2260828625235405,2030,735649.7175141242,€/MW,11034.745762711864,€/MW/a,,600000,9000
+20,Offshore AC Station incl. platform,8,Technology catalogue electricity transmission consultation draft,2020,1.2260828625235405,2035,711128.0602636535,€/MW,10666.920903954802,€/MW/a,,580000,8700
+20,Offshore AC Station incl. platform,8,Technology catalogue electricity transmission consultation draft,2020,1.2260828625235405,2040,674345.5743879472,€/MW,10115.183615819209,€/MW/a,,550000,8250
+20,Offshore AC Station incl. platform,8,Technology catalogue electricity transmission consultation draft,2020,1.2260828625235405,2050,613041.4312617702,€/MW,9195.621468926554,€/MW/a,,500000,7500
+21,H2-Pipeline new (including compression),7,Pathway Databook (NSWPH),2021,1.19152635431918,2030,596.9547035139092,€/MW/km,7.149158125915081,€/MW/km/a,,501,6
+21,H2-Pipeline new (including compression),7,Pathway Databook (NSWPH),2021,1.19152635431918,2035,588.6140190336749,€/MW/km,7.149158125915081,€/MW/km/a,,494,6
+21,H2-Pipeline new (including compression),7,Pathway Databook (NSWPH),2021,1.19152635431918,2040,580.2733345534407,€/MW/km,7.149158125915081,€/MW/km/a,,487,6
+21,H2-Pipeline new (including compression),7,Pathway Databook (NSWPH),2021,1.19152635431918,2050,562.400439238653,€/MW/km,7.149158125915081,€/MW/km/a,,472,6
+22,H2-Pipeline repurposed (including compression),7,Pathway Databook (NSWPH),2021,1.19152635431918,2030,166.8136896046852,€/MW/km,2.38305270863836,€/MW/km/a,,140,2
+22,H2-Pipeline repurposed (including compression),7,Pathway Databook (NSWPH),2021,1.19152635431918,2035,165.62216325036604,€/MW/km,2.38305270863836,€/MW/km/a,,139,2
+22,H2-Pipeline repurposed (including compression),7,Pathway Databook (NSWPH),2021,1.19152635431918,2040,164.43063689604685,€/MW/km,2.38305270863836,€/MW/km/a,,138,2
+22,H2-Pipeline repurposed (including compression),7,Pathway Databook (NSWPH),2021,1.19152635431918,2050,162.0475841874085,€/MW/km,2.38305270863836,€/MW/km/a,,136,2
+23,H2 Storage cavern,5,Technology Data for Energy Storage,2020,1.2260828625235405,2030,2611.5564971751414,€/MWh,55.17372881355932,€/MW/a,,2130,45
+23,H2 Storage cavern,5,Technology Data for Energy Storage,2020,1.2260828625235405,2035,2286.644538606403,€/MWh,48.36896892655368,€/MW/a,,1865,39.45
+23,H2 Storage cavern,5,Technology Data for Energy Storage,2020,1.2260828625235405,2040,1961.7325800376648,€/MWh,41.56420903954802,€/MW/a,,1600,33.9
+23,H2 Storage cavern,5,Technology Data for Energy Storage,2020,1.2260828625235405,2050,1569.3860640301318,€/MWh,33.22684557438795,€/MW/a,,1280,27.1
+24,H2 Storage steel tank,5,Technology Data for Energy Storage,2020,1.2260828625235405,2030,58851.977401129945,€/MWh,651.9082580037665,€/MW/a,,48000,531.7
+24,H2 Storage steel tank,5,Technology Data for Energy Storage,2020,1.2260828625235405,2035,47204.19020715631,€/MWh,651.9082580037665,€/MW/a,,38500,531.7
+24,H2 Storage steel tank,5,Technology Data for Energy Storage,2020,1.2260828625235405,2040,35556.40301318267,€/MWh,651.9082580037665,€/MW/a,,29000,531.7
+24,H2 Storage steel tank,5,Technology Data for Energy Storage,2020,1.2260828625235405,2050,26973.82297551789,€/MWh,521.5756497175141,€/MW/a,,22000,425.4
+25,Electrolysis Onshore AEC*,11,Belgian Electricity System Blueprint for 2035-2050,2022,1.09126718069058,2030,1451385.3503184714,€/MW,58055.41401273886,€/MW/a,25,1600000,64000
+25,Electrolysis Onshore AEC*,11,Belgian Electricity System Blueprint for 2035-2050,2022,1.09126718069058,2035,1298607.9450217902,€/MW,51944.31780087161,€/MW/a,25,1430000,57200
+25,Electrolysis Onshore AEC*,11,Belgian Electricity System Blueprint for 2035-2050,2022,1.09126718069058,2040,1145830.539725109,€/MW,45833.22158900436,€/MW/a,25,1260000,50400
+25,Electrolysis Onshore AEC*,11,Belgian Electricity System Blueprint for 2035-2050,2022,1.09126718069058,2050,993053.1344284278,€/MW,39722.12537713711,€/MW/a,25,1090000,43600
+26,Electrolysis Onshore PEM*,7 & 11,Pathway Databook (NSWPH),2021,1.19152635431918,2030,1489407.942898975,€/MW,59576.317715959005,€/MW/a,25,1250000,50000
+26,Electrolysis Onshore PEM*,7 & 11,Pathway Databook (NSWPH),2021,1.19152635431918,2035,1322594.2532942898,€/MW,52784.61749633968,€/MW/a,25,1110000,44300
+26,Electrolysis Onshore PEM*,7 & 11,Pathway Databook (NSWPH),2021,1.19152635431918,2040,1149822.9319180087,€/MW,45992.91727672035,€/MW/a,25,965000,38600
+26,Electrolysis Onshore PEM*,7 & 11,Pathway Databook (NSWPH),2021,1.19152635431918,2050,965136.3469985359,€/MW,38605.45387994144,€/MW/a,25,810000,32400
+29,"Gas turbine, open cycle - back pressure - natural gas - medium",1,"Technology data, Generation of Electricity and Distrift Heating",2020,1.2260828625235405,2030,573663.3279661017,€/MW,10098.018455743879,€/MW/a,25,467883,8236
+29,"Gas turbine, open cycle - back pressure - natural gas - medium",1,"Technology data, Generation of Electricity and Distrift Heating",2020,1.2260828625235405,2035,563885.3171374764,€/MW,9993.188370998118,€/MW/a,25,459908,8150.5
+29,"Gas turbine, open cycle - back pressure - natural gas - medium",1,"Technology data, Generation of Electricity and Distrift Heating",2020,1.2260828625235405,2040,554107.3063088512,€/MW,9888.358286252354,€/MW/a,25,451933,8065
+29,"Gas turbine, open cycle - back pressure - natural gas - medium",1,"Technology data, Generation of Electricity and Distrift Heating",2020,1.2260828625235405,2050,534551.2846516008,€/MW,9677.472033898304,€/MW/a,25,435983,7893
+30,"Gas turbine, combined cycle - extraction - natural gas - large",1,"Technology data, Generation of Electricity and Distrift Heating",2020,1.2260828625235405,2030,1082139.5083804142,€/MW,36245.46158192091,€/MW/a,25,882599,29562
+30,"Gas turbine, combined cycle - extraction - natural gas - large",1,"Technology data, Generation of Electricity and Distrift Heating",2020,1.2260828625235405,2035,1072361.497551789,€/MW,35658.780932203386,€/MW/a,25,874624,29083.5
+30,"Gas turbine, combined cycle - extraction - natural gas - large",1,"Technology data, Generation of Electricity and Distrift Heating",2020,1.2260828625235405,2040,1062583.4867231639,€/MW,35072.10028248587,€/MW/a,25,866649,28605
+30,"Gas turbine, combined cycle - extraction - natural gas - large",1,"Technology data, Generation of Electricity and Distrift Heating",2020,1.2260828625235405,2050,1043026.2389830508,€/MW,33898.73898305085,€/MW/a,25,850698,27648
+90,"Nuclear new-build (external, LOW confidence)",ext-1,IEA Path to a New Era for Nuclear Energy (2025) + European FOAK bracket; pragmatic midpoint,2024 EUR (chosen directly),1.0,2030,8000000,€/MW,120000,€/MW/a,60,,
+90,"Nuclear new-build (external, LOW confidence)",ext-1,IEA Path to a New Era for Nuclear Energy (2025) + European FOAK bracket; pragmatic midpoint,2024 EUR (chosen directly),1.0,2035,7250000,€/MW,120000,€/MW/a,60,,
+90,"Nuclear new-build (external, LOW confidence)",ext-1,IEA Path to a New Era for Nuclear Energy (2025) + European FOAK bracket; pragmatic midpoint,2024 EUR (chosen directly),1.0,2040,6500000,€/MW,120000,€/MW/a,60,,
+90,"Nuclear new-build (external, LOW confidence)",ext-1,IEA Path to a New Era for Nuclear Energy (2025) + European FOAK bracket; pragmatic midpoint,2024 EUR (chosen directly),1.0,2050,5500000,€/MW,120000,€/MW/a,60,,

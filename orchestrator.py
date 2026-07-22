@@ -42,6 +42,9 @@ def _stor_eff(r, side):
 def assemble():
     tmpl = schema.load_templates()
     cols = schema.schema_columns()
+    # run provenance: which TYNDP scenario this build reads (+ what stays NT+ under a variant)
+    config.note_assumption(getattr(config, "TYNDP_SCENARIO_NOTE",
+                                   "TYNDP scenario = NT (no selector in config)"))
 
     # ---- 1. supply side: capacity + H2 storage + SMR ------------------------
     cap = capmod.collect_capacities()
@@ -201,13 +204,19 @@ def assemble():
             if "min_operating_point" not in uc_fields or "ramping" not in uc_fields:
                 uc_partial.append(a)
 
+        # must-run sub-assets (pemmdb_sheet 'Thermal(MR)'): hard hourly floor via Tulipa's
+        # documented no-UC construct — unit_commitment='none' + min_operating_point > 0.
+        mr_fields = {}
+        if r.get("must_run") is True:
+            mr_fields = dict(unit_commitment="none",
+                             min_operating_point=float(r.get("mr_min_operating_point") or 0.0))
         asset_rows.append(dict(asset=a, type=t, capacity=asset_cap,
                                capacity_storage_energy=stomwh,
                                energy_to_power_ratio=e2p,
                                investment_method="none",
                                storage_method_energy="",
                                is_seasonal=_b(is_storage and r.get("is_seasonal") is True),
-                               **uc_fields))
+                               **uc_fields, **mr_fields))
         both_rows.append(dict(asset=a, commission_year=YEAR, milestone_year=YEAR,
                               initial_units=n_units,
                               initial_storage_units=(1.0 if (is_storage and stomwh > 0) else 0.0),
@@ -224,6 +233,8 @@ def assemble():
                               peak_demand=0.0,
                               storage_inflows=float(hm.get("storage_inflows", 0.0)),
                               max_energy_timeframe_partition=hm.get("max_energy_timeframe_partition"),
+                              min_energy_timeframe_partition=(float(r["mr_min_energy_mwh"])
+                                                              if r.get("must_run") is True else None),
                               initial_storage_level=hm.get("initial_storage_level")))
 
     if uc_applied:
@@ -368,6 +379,11 @@ def assemble():
     if h2imp_ap is not None and len(h2imp_ap):        # hourly pipeline-corridor capacity profiles
         h2imp_ap = h2imp_ap.copy(); h2imp_ap["commission_year"] = YEAR
         prof_parts.append(h2imp_ap); rp_parts.append(h2imp_rp)
+    if getattr(config, "ENABLE_OTHER_RES", False):    # PEMMDB 'Other RES' hourly output series
+        ores_ap, ores_rp = capmod.build_other_res_profiles(cap, YEAR)
+        if len(ores_ap):
+            ores_ap["commission_year"] = YEAR
+            prof_parts.append(ores_ap); rp_parts.append(ores_rp)
     assets_profiles = pd.concat(prof_parts, ignore_index=True)
     profiles_rep_periods = pd.concat(rp_parts, ignore_index=True)
 
@@ -414,6 +430,13 @@ def assemble():
             if hdf is not None and len(hdf):
                 frames[k] = pd.concat([frames[k], hdf], ignore_index=True)
 
+    # ---- 9. Investment wiring (sweep Gate A; symmetric in base + all arms) ----------
+    # Must run LAST so it sees every asset row (incl. heat/synfuel additions). With
+    # config.ENABLE_INVESTMENT off the build stays byte-identical to pure dispatch.
+    if getattr(config, "ENABLE_INVESTMENT", False):
+        import investment_pipeline
+        investment_pipeline.apply(frames)
+
     return frames, dict(supply=supply, demand=demand_assets, peaks=peaks,
                         e_nodes=e_nodes, h2_nodes=h2_nodes, costs=costs,
                         elec_wide=elec_wide, h2_wide=h2_wide, missing_vre=missing_vre,
@@ -436,6 +459,26 @@ def export(frames):
     tmpl = schema.load_templates()
     out = config.OUTPUT_DIR
     out.mkdir(exist_ok=True)
+    # provenance stamp: a results folder that doesn't state its scenario-year/weather is a trap
+    import datetime
+    (out / "provenance.txt").write_text(
+        f"scenario: {getattr(config, 'TYNDP_SCENARIO', 'NT')}\n"
+        f"target_year: {config.SELECTED_YEAR}\n"
+        f"climate_year: {getattr(config, 'CANONICAL_MODEL', '?')}_{getattr(config, 'CANONICAL_PROJYEAR', '?')} "
+        f"(label {getattr(config, 'CANONICAL_WS_LABEL', '?')}, Table-35 weight "
+        f"{getattr(config, 'CANONICAL_WEIGHT', '?')})\n"
+        f"offshore_mode: {getattr(config, 'OFFSHORE_HUB_MODE', 'radial')} "
+        "(radial = OBZ excluded as zones; hub wind + external cables re-mapped onto host onshore zones)\n"
+        f"perimeter: {getattr(config, 'PERIMETER', '?')}\n"
+        f"unit_commitment: {getattr(config, 'ENABLE_UNIT_COMMITMENT', False)} | synfuels: "
+        f"{getattr(config, 'ENABLE_SYNFUELS', False)} | h2_import_bands: "
+        f"{getattr(config, 'ENABLE_H2_IMPORT_BANDS', False)} | heat_hhp: "
+        f"{getattr(config, 'ENABLE_HEAT_HHP', False)}\n"
+        f"investment: {getattr(config, 'ENABLE_INVESTMENT', False)} "
+        f"(CCGT/OCGT_new + Nuclear, costs_harmonised.csv, r=0.04 real) | "
+        f"voll_eur_mwh: {config.ENS_PRICE_EUR_PER_MWH}\n"
+        f"data_folder: {config.DATA_2026}\n"
+        f"built: {datetime.datetime.now().isoformat(timespec='seconds')}\n")
     schema_name = {"assets_profiles": "assets_profiles", "profiles_rep_periods": "profiles_rep_periods",
                    "rep_periods_data": "rep_periods_data", "rep_periods_mapping": "rep_periods_mapping",
                    "timeframe_data": "timeframe_data"}

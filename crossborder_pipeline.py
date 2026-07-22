@@ -128,6 +128,83 @@ def _is_zone1(node: str) -> bool:
     return node.upper().endswith("Z1")
 
 
+def _is_h2_junction(node: str) -> bool:
+    """Virtual pass-through nodes of the ENTSOG H2 reference grid: interconnection-block
+    junctions ('IB_*') and internal/interface buses ('<zone>/INT' etc.). These are NOT
+    demand zones; borders routed through them must be CONTRACTED into zone-to-zone edges,
+    not dropped. Real out-of-perimeter zones (e.g. BAh2) are deliberately NOT junctions —
+    contracting through them would smuggle out-of-scope flows (scope decision)."""
+    return node.startswith("IB_") or "/" in node
+
+
+def _contract_h2_junctions(year, vset):
+    """Zone-to-zone H2 edges recovered from borders routed through virtual junction nodes.
+
+    FIX (found live, Results-1307 diagnosis): to_flows() kept only borders whose BOTH
+    endpoints are valid H2 demand nodes, silently dropping every border through 'IB_*' /
+    '*/INT' junctions — islanding SKh2W (5.08 GW via IB_SKh2C/IB_SKh2W), ITh2 (4.4-5.9 GW
+    via IB_ITh2), UKh2 in 2040/50 (BEh2<->UKh2 via UKh2/INT) and cutting HU/RO off the
+    backbone, forcing 22-35 TWh/yr of H2 demand onto the 1000 EUR/MWh ENS backstop. The
+    IB_-strip convention already existed in h2_import_pipeline.resolve(); this applies the
+    equivalent normalization to the pipeline grid.
+
+    Method: union junction nodes into connected components (junction-junction edges chain
+    them); for each valid zone attached to a component, sum its per-direction attachment
+    capacities (parallel legs add); for every zone pair (A,B) on the same component emit a
+    collapsed edge with fwd = min(A->comp, comp->B), rev = min(B->comp, comp->A) — the
+    bottleneck through the junction. Multi-junction internal limits inside one component are
+    approximated by the attachment minimum (logged). Returns rows like build_crossborder."""
+    rg = _read_reference_grid(config.LINE_DIR / "ReferenceGrid_Hydrogen.xlsx", year)
+    parent = {}
+    def find(x):
+        parent.setdefault(x, x)
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+    def union(x, y):
+        parent[find(x)] = find(y)
+    legs = []                                     # (zone, junction, into_mw, outof_mw)
+    for _, r in rg.iterrows():
+        pair = _split_border(r["border"])
+        if pair is None:
+            continue
+        a, b = pair
+        ja, jb = _is_h2_junction(a), _is_h2_junction(b)
+        fwd = float(pd.to_numeric(r["dir1"], errors="coerce") or 0.0)   # a -> b
+        rev = float(pd.to_numeric(r["dir2"], errors="coerce") or 0.0)   # b -> a
+        if fwd <= 0 and rev <= 0:
+            continue
+        if ja and jb:
+            union(a, b)
+        elif ja and b in vset:
+            legs.append((b, a, rev, fwd))          # zone b -> junction a = dir2
+        elif jb and a in vset:
+            legs.append((a, b, fwd, rev))          # zone a -> junction b = dir1
+    comp_attach = {}                               # comp -> {zone: [into, outof]}
+    for zone, junc, into, outof in legs:
+        att = comp_attach.setdefault(find(junc), {}).setdefault(zone, [0.0, 0.0])
+        att[0] += into
+        att[1] += outof
+    rows = []
+    for comp, attach in comp_attach.items():
+        zones = sorted(attach)
+        if len(zones) < 2:
+            continue
+        for i, za in enumerate(zones):
+            for zb in zones[i + 1:]:
+                fwd = min(attach[za][0], attach[zb][1])   # za -> comp -> zb
+                rev = min(attach[zb][0], attach[za][1])   # zb -> comp -> za
+                if fwd <= 0 and rev <= 0:
+                    continue
+                rows.append(dict(from_node=za, to_node=zb, fwd_mw=fwd, rev_mw=rev))
+                config.note_assumption(
+                    f"H2 grid: border via virtual junction(s) [{comp}] contracted to "
+                    f"{za}<->{zb} (fwd {fwd:.0f} / rev {rev:.0f} MW; bottleneck of the "
+                    "attachment legs; parallel legs summed).")
+    return pd.DataFrame(rows)
+
+
 def hub_cable_additions(year=None, valid_e_nodes=None):
     """RADIAL mode only: folded offshore hubs carry their wind to the host onshore zone; their
     EXTERNAL cables (to a node that folds to a DIFFERENT host) must be added to the host zone's
@@ -182,6 +259,24 @@ def to_flows(year=None, valid_e_nodes=None, valid_h2_nodes=None):
     for carrier, code in (("electricity", "E"), ("hydrogen", "H")):
         cb = build_crossborder(year, carrier)
         vset = valid[carrier]
+        if carrier == "hydrogen" and vset:
+            # recover borders routed through virtual junction nodes (IB_*, */INT) as
+            # contracted zone-to-zone edges, then merge parallel edges per unordered
+            # pair (parallel paths add capacity; a pair may have both a direct and a
+            # contracted route). Orientation normalised so fwd/rev stay consistent.
+            contracted = _contract_h2_junctions(year, set(vset))
+            if len(contracted):
+                cb = pd.concat([cb, contracted], ignore_index=True)
+            merged = {}
+            for _, r in cb.iterrows():
+                a, b, fwd, rev = r["from_node"], r["to_node"], r["fwd_mw"], r["rev_mw"]
+                if b < a:
+                    a, b, fwd, rev = b, a, rev, fwd
+                m = merged.setdefault((a, b), [0.0, 0.0])
+                m[0] += fwd
+                m[1] += rev
+            cb = pd.DataFrame([dict(from_node=a, to_node=b, fwd_mw=f, rev_mw=v)
+                               for (a, b), (f, v) in sorted(merged.items())])
         for _, r in cb.iterrows():
             a, b = r["from_node"], r["to_node"]
             if vset is not None and (a not in vset or b not in vset):

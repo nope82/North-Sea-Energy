@@ -16,13 +16,17 @@ def _country(node):  # NL00 -> NL ; DKE1 -> DK
 def build_flows(cap_df, year, e_demand_nodes, h2_demand_nodes):
     """Return a list of connectivity flow dicts (non-transport)."""
     flows = []
-    # country -> Zone-2 backbone H2 demand asset (prefer plain '<cc>h2')
+    # country -> Zone-2 backbone H2 demand asset (prefer plain '<cc>h2').
+    # SORTED iteration: h2_demand_nodes arrives as a SET, and for countries with no plain backbone
+    # (SK: only SKh2E/SKh2W) the fallback previously picked whichever the process hash-seed yielded
+    # first — SK00's electrolysers flipped between SKh2E/SKh2W across otherwise-identical builds.
+    # Alphabetical -> SKh2E consistently (also the node the UA import corridor feeds).
     h2_by_country = {}
-    for hn in h2_demand_nodes:
+    for hn in sorted(h2_demand_nodes):
         cc = hn[:2]
         if hn.lower() == f"{cc.lower()}h2":           # the plain Zone-2 node
             h2_by_country[cc] = hn
-    for hn in h2_demand_nodes:                          # fallback if no plain node
+    for hn in sorted(h2_demand_nodes):                  # fallback if no plain node
         h2_by_country.setdefault(hn[:2], hn)
 
     def e_demand(node):

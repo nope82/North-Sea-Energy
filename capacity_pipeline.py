@@ -54,6 +54,8 @@ def extract_thermal(df, node):
         return next((c for c, v in hdr_cells.items() if sub in v), None)
     c_units, c_minstable = hcol("number of units"), hcol("min stable power")
     c_rup, c_rdn = hcol("ramp up rate"), hcol("ramp down rate")
+    c_bio_u, c_bio_pct = hcol("number of biofuel units"), hcol("biofuel usage")
+    c_bio_pr = hcol("custom biofuel price")
     fuel = None
     for r in range(hdr + 1, len(df)):
         f0 = df.iloc[r, 0]
@@ -69,14 +71,221 @@ def extract_thermal(df, node):
         # H2 demand node (H2_demand -> plant -> E_demand), so the H2 price is ENDOGENOUS. All other
         # thermal stays a producer with the fuel priced into its SRMC.
         ttype = "conversion" if fuel.strip().lower() == "hydrogen" else "producer"
-        rows.append(dict(node=node, asset=f"{node}_{name}", tulipa_type=ttype,
-                         carrier="electricity", capacity_mw=cap,
-                         fuel=fuel, fuel_type=(typ or "-"), pemmdb_sheet="Thermal",
-                         n_units=_num(df.iloc[r, c_units]) if c_units is not None else None,
-                         min_stable_pct=_num(df.iloc[r, c_minstable]) if c_minstable is not None else None,
-                         ramp_up_mw_h=_num(df.iloc[r, c_rup]) if c_rup is not None else None,
-                         ramp_dn_mw_h=_num(df.iloc[r, c_rdn]) if c_rdn is not None else None))
+        n_u = _num(df.iloc[r, c_units]) if c_units is not None else None
+        r_up = _num(df.iloc[r, c_rup]) if c_rup is not None else None
+        r_dn = _num(df.iloc[r, c_rdn]) if c_rdn is not None else None
+        row = dict(node=node, asset=f"{node}_{name}", tulipa_type=ttype,
+                   carrier="electricity", capacity_mw=cap,
+                   fuel=fuel, fuel_type=(typ or "-"), pemmdb_sheet="Thermal",
+                   n_units=n_u,
+                   min_stable_pct=_num(df.iloc[r, c_minstable]) if c_minstable is not None else None,
+                   ramp_up_mw_h=r_up, ramp_dn_mw_h=r_dn)
+        # ---- biofuel-converted units (config.ENABLE_BIOFUEL_SPLIT) ------------------------
+        # PEMMDB flags biofuel plants INSIDE their host fuel row: 'Number of biofuel units'
+        # (out of 'Number of units'), 'Biofuel usage [%]' (biofuel ENERGY share in those units
+        # - co-firing when <100), 'Custom biofuel price (EUR/Net GJ)' (per-unit override,
+        # populated for the Danish nodes only). The TYNDP dashboard's Biofuel capacity equals
+        # the UNIT-share split (verified DK: 2.2412 GW vs dashboard 2.2422), so capacity is
+        # prorated by units; usage% prices the co-fired energy in techno_pipeline. Host
+        # fuel/type ride along for the efficiency/VoM/EF lookups. The asset name deliberately
+        # avoids 'coal'/'Lignite'/'_Gas_'/'oil' substrings (NL00_Biofuel_HC_new,
+        # DKE1_Biofuel_GAS_OCGT_old) so merit-order/benchmark classifiers never mistake
+        # biofuel for its host fossil fuel.
+        bio_u = _num(df.iloc[r, c_bio_u]) if c_bio_u is not None else None
+        parts = []                       # (row_dict, part_units, benchmark_kpi)
+        if (getattr(config, "ENABLE_BIOFUEL_SPLIT", False) and bio_u and bio_u > 0
+                and n_u and n_u > 0 and ttype == "producer"):
+            share = min(bio_u / n_u, 1.0)
+            bio_mw = cap * share
+            use = _num(df.iloc[r, c_bio_pct]) if c_bio_pct is not None else None
+            tag = _BIO_HOST_TAG.get(fuel.strip().lower(), common.slug(fuel).upper())
+            parts.append((dict(node=node,
+                               asset=f"{node}_Biofuel_{tag}" + (("_" + common.slug(typ)) if typ else ""),
+                               tulipa_type="producer", carrier="electricity", capacity_mw=bio_mw,
+                               fuel="Biofuel", fuel_type=(typ or "-"), host_fuel=fuel,
+                               bio_use_frac=(min(use / 100.0, 1.0) if use else 1.0),
+                               biofuel_price_gj=_num(df.iloc[r, c_bio_pr]) if c_bio_pr is not None else None,
+                               pemmdb_sheet="Thermal", n_units=float(int(bio_u)),
+                               min_stable_pct=row["min_stable_pct"],
+                               ramp_up_mw_h=(r_up * share if r_up else None),
+                               ramp_dn_mw_h=(r_dn * share if r_dn else None)),
+                          float(int(bio_u)), "Biofuel"))
+            if bio_u < n_u:              # fossil remainder stays
+                row["capacity_mw"] = cap - bio_mw
+                row["n_units"] = float(int(n_u - bio_u))
+                row["ramp_up_mw_h"] = r_up * (1 - share) if r_up else None
+                row["ramp_dn_mw_h"] = r_dn * (1 - share) if r_dn else None
+                parts.append((row, row["n_units"], _MUSTRUN_FUEL_KPI.get(fuel.strip().lower())))
+        else:
+            parts.append((row, float(int(n_u)) if n_u else None,
+                          _MUSTRUN_FUEL_KPI.get(fuel.strip().lower())))
+        # ---- monthly must-run obligations (config.ENABLE_MUST_RUN, VALIDATED cells only) ----
+        # 'Number of must run units' per month (cols 7-18). Adopted only where the hard
+        # interpretation reconciles with the TYNDP dashboard (mustrun_validated_cells.csv);
+        # obligations sit on biofuel-converted units FIRST (they are the same physical units),
+        # remainder on the fossil host — mirroring the calibration's allocation.
+        mr_monthly = ([_num(df.iloc[r, c]) or 0.0 for c in range(7, 19)]
+                      if getattr(config, "ENABLE_MUST_RUN", False) else [0.0] * 12)
+        ms = row["min_stable_pct"]
+        if max(mr_monthly) > 0 and ms and ms > 0 and n_u and n_u > 0:
+            unit_mw = cap / n_u
+            remaining = list(mr_monthly)
+            for part, U, kpi in parts:
+                alloc = [min(m, U) for m in remaining] if (U and kpi) else [0.0] * 12
+                if U and kpi:
+                    remaining = [m - a for m, a in zip(remaining, alloc)]
+                if U and kpi and max(alloc) > 0 and _mustrun_cell_validated(node, kpi):
+                    rows.extend(_apply_must_run(part, U, alloc, ms, unit_mw))
+                else:
+                    if U and kpi and max(alloc) > 0:
+                        config.note_approximation(
+                            f"Must-run SKIPPED for {part['asset']} "
+                            f"({sum(alloc) / 12:.1f} avg units/mo): cell "
+                            f"({config.SELECTED_YEAR},{_mustrun_cc(node)},{kpi}) failed the "
+                            "dashboard reconciliation (hard interpretation would exceed TYNDP's "
+                            "own generation) — semantics on the ENTSO-E clarification list.")
+                    rows.append(part)
+        else:
+            rows.extend(p for p, _, _ in parts)
     return rows
+
+
+# month lengths, PEMMDB 2007-calendar convention (non-leap)
+_MR_HOURS = [744, 672, 744, 720, 744, 720, 744, 744, 720, 744, 720, 744]
+_MUSTRUN_FUEL_KPI = {"hydrogen": "Hydrogen GT", "gas": "Natural Gas", "hard coal": "Coal",
+                     "lignite": "Coal", "oil shale": "Coal", "light oil": "Crude Oil",
+                     "heavy oil": "Crude Oil", "nuclear": "Nuclear"}
+_MR_CELLS = None
+
+
+def _mustrun_cc(node):
+    if node.startswith("UKNI"):
+        return "NI"
+    if node.startswith("UK"):
+        return "UK"
+    return node[:2]
+
+
+def _mustrun_cell_validated(node, kpi):
+    """(year, country, kpi) must be in the frozen reconciliation whitelist."""
+    global _MR_CELLS
+    if _MR_CELLS is None:
+        import csv
+        path = config.BASE_DIR / "mustrun_validated_cells.csv" if hasattr(config, "BASE_DIR") \
+            else __import__("pathlib").Path(__file__).parent / "mustrun_validated_cells.csv"
+        if not path.exists():
+            raise SystemExit(f"ENABLE_MUST_RUN=True but whitelist missing: {path} — STOP.")
+        with open(path) as f:
+            _MR_CELLS = {(int(r["year"]), r["cc"], r["kpi"]) for r in csv.DictReader(f)}
+    return (config.SELECTED_YEAR, _mustrun_cc(node), kpi) in _MR_CELLS
+
+
+def _apply_must_run(part, U, alloc, ms_pct, unit_mw):
+    """Split (or annotate) one seam part for its must-run obligation.
+
+    Hard hourly floor = MIN monthly obligation x unit size x min-stable (enforced via
+    min_operating_point on a unit_commitment='none' asset — Tulipa's documented must-run
+    construct); the seasonal profile enters as min_energy_timeframe_partition = the full
+    monthly obligation energy (annual partition — our timeframe is one period). The MR
+    sub-asset is tagged pemmdb_sheet='Thermal(MR)' so the orchestrator's UC block skips it
+    (a UC asset cannot carry a hard floor: units_on may be zero)."""
+    mr_max, mr_min = max(alloc), min(alloc)
+    min_energy = round(sum(a * unit_mw * (ms_pct / 100.0) * h
+                           for a, h in zip(alloc, _MR_HOURS)), 3)
+    if mr_max >= U - 1e-9:               # whole part obligated -> annotate in place
+        part.update(must_run=True, pemmdb_sheet="Thermal(MR)",
+                    mr_min_operating_point=round((ms_pct / 100.0) * (mr_min / U), 6),
+                    mr_min_energy_mwh=min_energy)
+        return [part]
+    share = mr_max / U
+    mr_row = dict(part)
+    mr_row.update(asset=part["asset"] + "_MR", capacity_mw=mr_max * unit_mw,
+                  n_units=float(int(mr_max)), must_run=True, pemmdb_sheet="Thermal(MR)",
+                  mr_min_operating_point=round((ms_pct / 100.0) * (mr_min / mr_max), 6),
+                  mr_min_energy_mwh=min_energy,
+                  ramp_up_mw_h=(part.get("ramp_up_mw_h") * share
+                                if part.get("ramp_up_mw_h") else None),
+                  ramp_dn_mw_h=(part.get("ramp_dn_mw_h") * share
+                                if part.get("ramp_dn_mw_h") else None))
+    part["capacity_mw"] = part["capacity_mw"] - mr_max * unit_mw
+    part["n_units"] = float(int(U - mr_max))
+    for k in ("ramp_up_mw_h", "ramp_dn_mw_h"):
+        if part.get(k):
+            part[k] = part[k] * (1 - share)
+    return [mr_row, part]
+
+
+# Host-fuel tags for biofuel asset names: MUST NOT contain the substrings the merit-order /
+# benchmark classifiers key on ('coal', 'Lignite', '_Gas_', 'oil', 'Oil', 'OtherNonRES').
+_BIO_HOST_TAG = {
+    "hard coal": "HC", "lignite": "LG", "gas": "GAS", "light oil": "LOIL",
+    "heavy oil": "HOIL", "oil shale": "OSH", "nuclear": "NUC",
+}
+
+
+def extract_other_res(df, node):
+    """PEMMDB 'Other RES' sheet (Small Biomass / Geothermal / Marine / Waste): one must-run-like
+    producer per node. Capacity = 'Installed capacity excl. clim.dependent bands'; the sheet's
+    own hourly TOTAL output series (col C, 8760 h) becomes the availability ceiling via
+    build_other_res_profiles. SRMC 0 (renewable: dispatches first, curtails economically -
+    matches TYNDP, whose dashboard generation sits 0-7% below the series sum).
+    FR15 GUARDRAIL: its header capacity is a stale copy of FR00's total (1,823 MW vs a real
+    36 MW per-tech sum) - the only node where header and tech sum disagree - so the tech sum
+    wins whenever the two diverge. Nodes with capacity but NO hourly series (some ring nodes,
+    e.g. DZ00 2040/50) are SKIPPED and flagged: a profileless must-run would fabricate a flat
+    8760 h output."""
+    if not getattr(config, "ENABLE_OTHER_RES", False):
+        return []
+    cap = None
+    for r in range(min(12, len(df))):
+        lab = df.iloc[r, 0]
+        if isinstance(lab, str) and "installed capacity excl" in lab.lower():
+            cap = _num(df.iloc[r, 1])
+            tech_vals = [_num(df.iloc[r + 1, c]) for c in range(4, min(9, df.shape[1]))]
+            tech_sum = sum(v for v in tech_vals if v is not None)
+            if cap is None or (tech_sum and abs(cap - tech_sum) > 1.5):
+                config.note_approximation(
+                    f"Other RES {node}: header capacity {cap} MW inconsistent with per-tech sum "
+                    f"{tech_sum:.1f} MW (FR15-style stale header) -> using the tech sum.")
+                cap = tech_sum
+            break
+    if not cap or cap <= 0:
+        return []
+    series = pd.to_numeric(df.iloc[10:10 + 8760, 2], errors="coerce")
+    if series.notna().sum() < 8760:
+        config.note_approximation(
+            f"Other RES {node}: {cap:.0f} MW capacity but no complete hourly series "
+            f"({int(series.notna().sum())} of 8760 values) -> asset SKIPPED (no fabricated profile).")
+        return []
+    return [dict(node=node, asset=f"{node}_Other_RES", tulipa_type="producer",
+                 carrier="electricity", capacity_mw=float(cap), other_res=True,
+                 pemmdb_sheet="Other RES")]
+
+
+def build_other_res_profiles(cap_df, year=None):
+    """Availability profiles for the Other_RES producers: clip(hourly TOTAL output / capacity,
+    0, 1) from each node's own PEMMDB sheet (the RoR pattern: profile_type='availability',
+    profile_name=asset). Returns (assets_profiles df, profiles_rep_periods df)."""
+    year = year or config.SELECTED_YEAR
+    pem_dir = config.PEMMDB_DIR / str(year)
+    profiles, rp = [], []
+    sel = cap_df[cap_df.get("other_res") == True] if "other_res" in cap_df.columns else cap_df.iloc[0:0]
+    for _, r in sel.iterrows():
+        node, asset, cap = r["node"], r["asset"], float(r["capacity_mw"])
+        path = pem_dir / f"PEMMDB_{node}_{config.SCENARIO}_{year}.xlsx"
+        df = _read(path, "Other RES")
+        series = pd.to_numeric(df.iloc[10:10 + 8760, 2], errors="coerce")
+        avail = (series / cap).clip(0.0, 1.0)
+        if float(series.max()) > cap * 1.001:
+            config.note_approximation(
+                f"Other RES {node}: hourly output peaks at {series.max():.1f} MW above the "
+                f"{cap:.1f} MW capacity (AZ00-style header/series mismatch) -> availability "
+                "clipped at 1.0 (small energy loss).")
+        profiles.append(dict(asset=asset, profile_type="availability", profile_name=asset))
+        rp += [dict(profile_name=asset, rep_period=1, timestep=t, milestone_year=year,
+                    value=round(float(v), 6))
+               for t, v in enumerate(avail, start=1)]
+    return pd.DataFrame(profiles), pd.DataFrame(rp)
 
 
 def extract_other_non_res(df, node):
@@ -528,6 +737,7 @@ SHEET_EXTRACTORS = [
     ("Wind", extract_wind),
     ("Solar", extract_solar),
     ("Hydro", extract_hydro),
+    ("Other RES", extract_other_res),   # gated inside by config.ENABLE_OTHER_RES
 ]
 
 
@@ -565,6 +775,20 @@ def collect_capacities(nodes=None, year=None) -> pd.DataFrame:
     config.note_assumption(
         "Capacities read from per-node PEMMDB_2.X workbooks (2026); offshore wind folded "
         "radially via the onshore node 'Offshore wind Total' (Register radial default).")
+    if getattr(config, "ENABLE_OTHER_RES", False) and "other_res" in df.columns:
+        ores = df[df.other_res == True]
+        config.note_assumption(
+            f"Other RES ingested (PEMMDB 'Other RES' sheet: small biomass/geothermal/marine/"
+            f"waste): {len(ores)} nodes, {ores.capacity_mw.sum()/1000:.1f} GW, SRMC 0, "
+            "availability = the sheet's own hourly output series (must-run-like; curtailable).")
+    if getattr(config, "ENABLE_BIOFUEL_SPLIT", False) and "fuel" in df.columns:
+        bio = df[df.fuel == "Biofuel"]
+        if len(bio):
+            config.note_assumption(
+                f"Biofuel-converted thermal units split from their host fuel rows (PEMMDB "
+                f"'Number of biofuel units', capacity prorated by UNIT share): {len(bio)} assets, "
+                f"{bio.capacity_mw.sum()/1000:.2f} GW; EF=0 (biogenic), host efficiency/VoM; "
+                "co-firing rows (<100% usage) get blended fuel price + prorated host CO2.")
     return df
 
 

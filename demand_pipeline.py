@@ -98,12 +98,36 @@ def _accumulate_ev_flex(path, acc: dict, flex_by_node: dict):
             acc[node] = s
 
 
+def _resolve_demand_file(d, stem, year):
+    """Resolve a demand workbook tolerantly, FAILING LOUDLY when it cannot be found.
+
+    Found the hard way (2035 HEV): ENTSO-E's High-Economy 2035 folder ships
+    'ELECTRICITY_MARKET 2035_H.xlsx' (suffix anomaly, content complete). The old exact-name
+    lookup silently skipped it, building prosumer-only demand for 39 zones and NO consumer at
+    all for 15 (NO/UK/TR/UA/Balkans) -> their fleets were orphaned and 19 inflow-fed hydro
+    storages became cyclically infeasible (inflow with no outlet). A missing market file must
+    never pass silently again."""
+    exact = d / f"{stem} {year}.xlsx"
+    if exact.exists():
+        return exact
+    cands = sorted(d.glob(f"{stem} {year}*.xlsx"))
+    if len(cands) == 1:
+        config.note_approximation(
+            f"Demand file '{exact.name}' not found; using the single name-variant "
+            f"'{cands[0].name}' from the same folder (upstream naming anomaly, flagged).")
+        return cands[0]
+    raise SystemExit(
+        f"DEMAND FILE MISSING: '{exact}' not found and {len(cands)} name-variants matched "
+        f"({[c.name for c in cands]}). A silently absent market file orphans whole countries "
+        "and makes inflow-fed hydro infeasible — STOP.")
+
+
 def build_electricity_wide(year=None) -> pd.DataFrame:
     year = year or config.SELECTED_YEAR
     d = config.DEMAND_DIR / str(year)
     acc: dict[str, pd.Series] = {}
-    _accumulate(d / f"ELECTRICITY_MARKET {year}.xlsx", acc)
-    _accumulate(d / f"ELECTRICITY_PROSUMER {year}.xlsx", acc)
+    _accumulate(_resolve_demand_file(d, "ELECTRICITY_MARKET", year), acc)
+    _accumulate(_resolve_demand_file(d, "ELECTRICITY_PROSUMER", year), acc)
     if config.ENABLE_EV_AS_LOAD:
         ev_mkt = d / f"EV_FIXED_LOAD_PROFILES_ELECTRICITY_MARKET {year}.xlsx"
         ev_pro = d / f"EV_FIXED_LOAD_PROFILES_ELECTRICITY_PROSUMER {year}.xlsx"
@@ -117,6 +141,14 @@ def build_electricity_wide(year=None) -> pd.DataFrame:
             _accumulate_ev_flex(ev_mkt, acc, flex_by_node)   # + flexible share, added as fixed
             _accumulate_ev_flex(ev_pro, acc, flex_by_node)
             config.note_approximation(config.EV_FLEX_TAG)
+    # Behind-the-meter net load (ELECTRICITY_PROSUMER_BEHIND_THE_METER_FIXED_LOAD): deliberately NOT
+    # read (decision 2026-07-10). It is the externally pre-optimised NET residual of BTM PV+battery
+    # systems (Methodology Annex VII; AT/CH/DE/HU only) — only DE00 is populated (~0.4-0.8 TWh/yr,
+    # ~0.1% of DE demand) and the series can go negative (fights the peak-normalised profile
+    # convention). BTM PV capacity is consistently EXCLUDED from market PV (dashboard convention).
+    config.note_approximation(
+        "Behind-the-meter net-load file ignored (DE00-only, ~0.7 TWh in 2040, can be negative); "
+        "BTM PV capacity consistently excluded from market PV — matches dashboard convention.")
     wide = pd.DataFrame({f"{config.SCENARIO_PRICE_KEY}_{year}_{n}": s for n, s in sorted(acc.items())})
     wide.insert(0, "hour", range(1, len(wide) + 1))
     return wide

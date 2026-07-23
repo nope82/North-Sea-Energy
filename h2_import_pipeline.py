@@ -29,8 +29,11 @@ HOURS = 8760
 def build(year, h2_nodes):
     """Return (supply_rows_df, assets_profiles_df, profiles_rep_periods_df, ctx)."""
     year = year or config.SELECTED_YEAR
-    props_p = config.HYDROGEN_DIR / "H2 IMPORTS GENERATORS PROPERTIES.xlsx"
-    prof_p = config.HYDROGEN_DIR / "H2 IMPORT PROFILES.xlsx"
+    # scenario-routed (config selector): NT -> Hydrogen/, HEV/LEV -> the variant's Hydrogen/ files
+    props_p = getattr(config, "H2_IMPORTS_PROPS",
+                      config.HYDROGEN_DIR / "H2 IMPORTS GENERATORS PROPERTIES.xlsx")
+    prof_p = getattr(config, "H2_IMPORTS_PROFILES",
+                     config.HYDROGEN_DIR / "H2 IMPORT PROFILES.xlsx")
     for p in (props_p, prof_p):
         if not p.exists():
             raise ValueError(f"H2 imports: required input missing: {p} — STOP.")

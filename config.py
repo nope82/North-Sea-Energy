@@ -36,9 +36,67 @@ OUTPUT_DIR    = REPO / "tulipa_input_north_sea_2026"
 INTERMEDIATE_DIR = REPO / "intermediate_2026"
 
 # ---------------------------------------------------------------- binding decisions
-SCENARIO = "NationalTrends"     # only scenario present in the 2026 data set
-SCENARIO_PRICE_KEY = "NT"       # sheet/column key used in price & CO2 workbooks
-SELECTED_YEAR = 2040            # first-build horizon (Register: all four; build 2040 first)
+SCENARIO = "NationalTrends"     # PEMMDB filename token (capacities are NT+ in ALL variants, by design)
+SCENARIO_PRICE_KEY = "NT"       # sheet/column key used in price & CO2 workbooks (overridden below)
+SELECTED_YEAR = 2040            # 2030 | 2035 | 2040 | 2050 (Phase-0 inventory: all four COMPLETE for NT)
+# Optional override for scripted year sweeps (env var TYNDP_YEAR), same validation:
+SELECTED_YEAR = int(os.environ.get("TYNDP_YEAR", SELECTED_YEAR))
+if SELECTED_YEAR not in (2030, 2035, 2040, 2050):
+    raise SystemExit(f"config.SELECTED_YEAR={SELECTED_YEAR} is not a TYNDP horizon. "
+                     "Allowed: 2030, 2035, 2040, 2050 (per the data on disk).")
+
+# ---------------------------------------------------------------- TYNDP scenario selector
+# One selector for the TYNDP scenario the pipeline reads (Phase-1 diff report, 2026-07-09):
+#   "NT"  — National Trends+ (default; reproduces current behaviour exactly)
+#   "HEV" — High Economic Variant: demand +5..+10% elec / up to +12% H2, fuel & CO2 prices +10%,
+#           H2-import offer prices shifted; folder TYNDP 2026/High-Economy
+#   "LEV" — Low Economic Variant: demand -6..-9% / up to -14% H2, prices -10%; folder Low-Economy
+# The variants OVERRIDE ONLY: Demand tree, fuel/CO2 price workbook (+sheet key), and the two
+# H2-import files. Everything else deliberately STAYS NT+ (TYNDP design — supply is a shared
+# cost-optimised expansion): PEMMDB capacities, PECD & hydro weather, grid, heat topology/COP,
+# SYNTHETIC_FUELS demand, EV_FLEX_SHARE, CO2 emission factors. This mixing is logged at runtime.
+TYNDP_SCENARIO = "NT"           # "NT" | "HEV" | "LEV"
+# Optional override for scripted scenario sweeps (same validation applies; default stays "NT"):
+TYNDP_SCENARIO = os.environ.get("TYNDP_SCENARIO", TYNDP_SCENARIO)
+
+_VARIANT_DIRS = {"HEV": DATA_2026 / "High-Economy", "LEV": DATA_2026 / "Low-Economy"}
+NT_DEMAND_DIR = DEMAND_DIR                                   # kept for documented NT+ fallbacks
+H2_IMPORTS_PROPS = HYDROGEN_DIR / "H2 IMPORTS GENERATORS PROPERTIES.xlsx"
+H2_IMPORTS_PROFILES = HYDROGEN_DIR / "H2 IMPORT PROFILES.xlsx"
+_scen_suffix = ""
+if TYNDP_SCENARIO not in ("NT", "HEV", "LEV"):
+    raise SystemExit(f"config.TYNDP_SCENARIO='{TYNDP_SCENARIO}' is not a known scenario. "
+                     "Allowed: 'NT' (National Trends+), 'HEV' (High-Economy), 'LEV' (Low-Economy).")
+if TYNDP_SCENARIO != "NT":
+    _vd = _VARIANT_DIRS[TYNDP_SCENARIO]
+    DEMAND_DIR = _vd / "Demand"
+    FUEL_PRICES = _vd / f"TYNDP2026Scenarios_Fuel_CO2_Prices_{TYNDP_SCENARIO}.xlsx"
+    SCENARIO_PRICE_KEY = TYNDP_SCENARIO                       # 'HEV'/'LEV' sheet in the workbook
+    H2_IMPORTS_PROPS = _vd / "Hydrogen" / "H2 IMPORTS GENERATORS PROPERTIES.xlsx"
+    H2_IMPORTS_PROFILES = _vd / "Hydrogen" / "H2 IMPORT PROFILES.xlsx"
+    _scen_suffix = f"_{TYNDP_SCENARIO.lower()}"
+    _required = [DEMAND_DIR / str(SELECTED_YEAR), FUEL_PRICES, H2_IMPORTS_PROPS, H2_IMPORTS_PROFILES]
+    _missing = [str(p) for p in _required if not p.exists()]
+    if _missing:
+        raise SystemExit(
+            f"TYNDP_SCENARIO='{TYNDP_SCENARIO}' selected but its data is missing/incomplete on disk:\n  "
+            + "\n  ".join(_missing)
+            + "\nFix the data folder or select an available scenario ('NT'|'HEV'|'LEV'). "
+              "No silent fallback to NT.")
+# runtime provenance line (orchestrator logs it via note_assumption)
+TYNDP_SCENARIO_NOTE = (
+    f"TYNDP scenario = {TYNDP_SCENARIO}"
+    + ("" if TYNDP_SCENARIO == "NT" else
+       f" ({_VARIANT_DIRS[TYNDP_SCENARIO].name}): variant overrides = demand tree, fuel/CO2 price "
+       f"workbook (sheet {SCENARIO_PRICE_KEY}), H2-import corridors. STAYS NT+: PEMMDB capacities, "
+       "PECD/hydro weather, grid, heat topology/COP, SYNTHETIC_FUELS demand, EV_FLEX_SHARE, CO2 "
+       "emission factors (TYNDP design; explicit, not silent)."))
+# scenario- and year-stamped output folder: NT-2040 keeps the historical name (byte-identical
+# default); other years/scenarios get their own folder so runs can never overwrite each other and
+# every CSV self-identifies by path. Examples: NT-2030 -> ..._2030 ; HEV-2040 -> ..._hev ;
+# HEV-2035 radial -> ..._2035_hev ; NT-2040 hub -> ..._obz.
+_year_suffix = "" if SELECTED_YEAR == 2040 else f"_{SELECTED_YEAR}"
+OUTPUT_DIR = REPO / ("tulipa_input_north_sea_2026" + _year_suffix + _scen_suffix)
 
 # ---------------------------------------------------------------- perimeter (switchable)
 # PERIMETER selects the modelled footprint. "north_sea" reproduces the original 7-node build
@@ -99,7 +157,24 @@ WEATHER_MODE = "single_central"   # later: "three_weighted"
 # heuristic silently picked WS076 (ECE3_2040, a 10-22% windier year in NW-EU): RES/hydro weather
 # did not match demand weather. Pinning WS071 here aligns every input family on one climate year;
 # files where WS071 is absent/empty fall back to the central populated column (flagged).
-CANONICAL_WS_LABEL = "WS071"      # SSP245_ECE3_2035 — swap to WS065/WS077 for the other TYNDP CYs
+# The canonical climate realization per TARGET YEAR = the MAX-WEIGHT representative from the
+# TYNDP weather-year selection (Methodology Annex III + DataTables Table 35). Defined as
+# (climate model, projected year) — NOT as a WS label — because WS numbering restarts per horizon
+# window (2030:WS001-030 over 2025-34; 2035:WS031-060 over 2030-39; 2040:WS061-090 over 2035-44;
+# 2050:WS091-120 over 2045-54; within a window: CMR5 block, then ECE3, then MEHR). The selector in
+# common.select_weather_column translates (model, projyear) into the right WS label FOR EACH FILE'S
+# OWN WINDOW — so e.g. IE00's 2035-window fallback file resolves ECE3_2035 to WS046 by construction.
+_CANONICAL_CLIMATE = {          # year: (model, projected year, Table-35 weight)
+    2030: ("CMR5", 2027, 0.63),
+    2035: ("CMR5", 2036, 0.43),
+    2040: ("ECE3", 2035, 0.40),   # tied with WS077/ECE3_2041 at 0.40; WS071 kept (continuity)
+    2050: ("CMR5", 2046, 0.57),
+}
+CANONICAL_MODEL, CANONICAL_PROJYEAR, CANONICAL_WEIGHT = _CANONICAL_CLIMATE[SELECTED_YEAR]
+WS_WINDOW = {1: 2025, 31: 2030, 61: 2035, 91: 2045}   # window base WS number -> first projected year
+_MODEL_IDX = {"CMR5": 0, "ECE3": 1, "MEHR": 2}
+_own_base = {2030: 1, 2035: 31, 2040: 61, 2050: 91}[SELECTED_YEAR]
+CANONICAL_WS_LABEL = f"WS{_own_base + _MODEL_IDX[CANONICAL_MODEL]*10 + (CANONICAL_PROJYEAR - WS_WINDOW[_own_base]):03d}"
 WEATHER_TAG = ("single weather year - not probability-weighted, "
                "not for adequacy conclusions")
 
@@ -110,9 +185,87 @@ GJ_PER_MWH = 3.6                  # 1 MWh = 3.6 GJ  (heat-rate / fuel-price unit
 # CO2 price seed comes from the per-scenario price workbook (TYNDP value), not here.
 
 # ---------------------------------------------------------------- run controls
-ENABLE_INVESTMENT = False         # Register: pure dispatch run
+# Investment (RES value sweep Gate A, 2026-07-16 — was a dead register flag, now real):
+# ON -> investment_pipeline.apply() makes {node}_Gas_CCGT_new, {node}_Gas_OCGT_new and
+# {node}_Nuclear investable SYMMETRICALLY (base and every sweep arm; sweep spec cardinal
+# rule 1), with annuity inputs from costs_harmonised.csv (real 2024 EUR, r=4% real,
+# gas 25/25y, nuclear 30/60y — Gates B/C signed). Nuclear is a user-decided deviation
+# from the sweep spec's default and carries a per-snapshot build cap (below).
+# OFF -> byte-identical to the historical pure-dispatch build.
+ENABLE_INVESTMENT = True
+INVESTMENT_COSTS_CSV = REPO / "costs_harmonised.csv"
+# Nuclear build cap per node per snapshot (MW of NEW capacity that could exist by the
+# target year, counted from ~2026): 2 EPR-class units by 2035, doubling per further
+# ~5y horizon. FR historically sustained ~3 units/yr -> factor 2. LOW-confidence
+# planning numbers by design; the sweep's V6 check flags any binding cap.
+NUCLEAR_INVESTMENT_LIMIT_MW = {2030: 1600.0, 2035: 3200.0, 2040: 6400.0, 2050: 12800.0}
+NUCLEAR_LIMIT_NODE_FACTOR = {"FR00": 2.0}
+# Greenfield gas (sweep Gate A option-1, 2026-07-16): TYNDP NT phases new gas OUT of some
+# fleets (NL00 has no Gas_CCGT_new row in 2040/2050, no Gas_OCGT_new in 2050). For the
+# NL-only sweep the level=0.00 counterfactual must be able to build gas AT the perturbed
+# node, or the curve measures import limits + ENS instead of RES-vs-gas economics (spec
+# §7 "expected cause #2"). For listed nodes, investment_pipeline synthesises a
+# zero-initial-capacity investable CCGT_new/OCGT_new clone (SRMC copied from the
+# year's uniform fleet value) whenever the row is absent. Symmetric: base + all arms.
+GREENFIELD_GAS_NODES = ["NL00"]
+
+# ---------------------------------------------------------------- investable selection
+# >>> THE KNOB: which technologies the optimiser may BUILD. <<<
+# Assets are matched on the name suffix "_{stem}" ({node}_Gas_CCGT_new etc.);
+# _MR must-run splits and hub-folded offshore assets (_Wind_Offshore_<hub>) are
+# never made investable. Every stem listed here must have rows in
+# costs_harmonised.csv — regenerate via extract_technology_costs.py (its
+# CANDIDATES table defines cost source, discount rate and lifetimes per stem).
+#
+# BASE VERSION SHIPS WITH NOTHING SELECTED: the build is then a pure dispatch
+# model (identical to ENABLE_INVESTMENT=False, except the provenance stamp).
+INVESTABLE_TECHS: list = []
+
+# Preset 1 — the RES-value study set (all readiness gates signed):
+# INVESTABLE_TECHS = ["Gas_CCGT_new", "Gas_OCGT_new", "Nuclear"]
+
+# Preset 2 — everything currently supported (producer-type technologies):
+# INVESTABLE_TECHS = ["Gas_CCGT_new", "Gas_OCGT_new", "Nuclear",
+#                     "Wind_Onshore", "Solar_Photovoltaic", "Solar_Rooftop",
+#                     "Wind_Offshore"]
+#
+# NOT SUPPORTED as investable in this version: Battery_Storage / hydro storage /
+# electrolysers. They need the separate investment_cost_storage_energy (EUR/MWh)
+# wiring; making them investable on EUR/MW alone is a ~4x error on a 4h battery.
+
+# Optional per-tech build caps: stem -> {year: MW per node per snapshot}, with
+# per-node multipliers. Stems without an entry are UNCAPPED (watch sweep check V6).
+INVESTMENT_LIMITS_MW = {"Nuclear": NUCLEAR_INVESTMENT_LIMIT_MW}
+INVESTMENT_LIMIT_NODE_FACTOR = {"Nuclear": NUCLEAR_LIMIT_NODE_FACTOR}
 ENABLE_HEAT_HHP = True            # Register: include HHPs (two heat nodes/country)
 ENABLE_DSR = True                 # Register: DSR as priced producer
+# PEMMDB 'Other RES' sheet (Small Biomass/Geothermal/Marine/Waste): must-run-like producer per
+# node with the sheet's own hourly output series as availability ceiling, SRMC 0. OFF -> the
+# ~35-47 GW / ~197 TWh (EU27, 2030) category is absent (the pre-fix state).
+ENABLE_OTHER_RES = True
+# PEMMDB Thermal biofuel columns ('Number of biofuel units'/'Biofuel usage [%]'/'Custom biofuel
+# price'): split biofuel-converted units out of their host fuel row into {node}_Biofuel_* assets
+# (capacity prorated by UNIT share, matching the TYNDP dashboard's biofuel capacity; usage% =
+# biofuel ENERGY share -> co-firing rows get a blended fuel price and prorated host-fuel CO2).
+# OFF -> converted units stay (incorrectly) priced as their host fossil fuel (pre-fix state).
+ENABLE_BIOFUEL_SPLIT = True
+# No biofuel commodity price is published in TYNDP 2026 (T5 has none; biomethane ~14 EUR/GJ
+# would put biofuel ABOVE gas-with-CO2, contradicting methodology Table 24 which ranks
+# Biofuels 4th: below gas, above nuclear, and the observed near-baseload NL/BE biofuel FLH).
+# Default chosen to land fleet SRMC ~55-65 EUR/MWh at coal-plant efficiencies (0.40-0.46) =
+# rank-4 placement. TUNABLE KNOB - flagged in the audit trail; PEMMDB per-unit custom prices
+# (Danish nodes) override it wherever provided.
+BIOFUEL_PRICE_EUR_PER_GJ = 7.0
+# PEMMDB Thermal 'MUST RUN OBLIGATIONS' (monthly must-run unit counts): adopted ONLY for the
+# (year, country, fuel-KPI) cells where the hard interpretation (obligated units at min-stable,
+# every hour) reconciles with the TYNDP dashboard's own generation (ratio <= 1.0; see
+# mustrun_validated_cells.csv, generated 2026-07-14 from the calibration sweep). INVALID cells
+# (e.g. DE Hydrogen GT: 2.1x the dashboard energy) are SKIPPED — the PLEXOS semantics there are
+# evidently softer and are on the ENTSO-E clarification list. Implementation: obligated units
+# split into a '<asset>_MR' sub-asset with unit_commitment='none' + min_operating_point scaled
+# to the MINIMUM monthly obligation (hard hourly floor) + min_energy_timeframe_partition =
+# the full seasonal obligation energy (annual minimum; our timeframe has one annual partition).
+ENABLE_MUST_RUN = True
 ENABLE_EV_AS_LOAD = True          # Register/gap: EV folded into exogenous demand
 # The EV_FIXED files hold ONLY the fixed (imposed) charging share, split by LOCATION
 # (street -> MARKET file, home -> PROSUMER file). The flexible/optimised share is endogenous
@@ -143,12 +296,15 @@ ENABLE_H2_IMPORT_BANDS = True
 #              that zone's interconnectors (simple; pools capacity at the onshore node).
 #   "hub"    — model each hub as its own zero-demand node with its wind + real cables to neighbours
 #              (faithful topology; enforces each hub's own cable limits).
+# DEFAULT = "radial" (multi-year brief 1.6d: onshore bidding zones only; OBZs excluded as ZONES but
+# their offshore wind + external cables are RE-MAPPED onto the adjacent onshore zone — capacity is
+# preserved and quantified in the run log, never silently dropped). Set "hub" to model OBZs.
 OFFSHORE_HUB_MODE = "radial"
 # Hub mode = offshore bidding zones (each cabled hub its own zero-demand zone with real cables).
-# It writes to a SEPARATE folder so the radial dataset is never overwritten — the two model
-# variants coexist and either can be fed to Tulipa.
+# It writes to a SEPARATE folder so the radial dataset is never overwritten — appended AFTER the
+# scenario stamp, so e.g. NT+hub -> ..._obz, HEV+radial -> ..._hev, HEV+hub -> ..._hev_obz.
 if OFFSHORE_HUB_MODE == "hub":
-    OUTPUT_DIR = REPO / "tulipa_input_north_sea_2026_obz"
+    OUTPUT_DIR = OUTPUT_DIR.with_name(OUTPUT_DIR.name + "_obz")
 # Boundary electricity imports from out-of-perimeter neighbours (sourced from the active perimeter).
 ENABLE_BOUNDARY_IMPORTS = True
 BOUNDARY_NEIGHBOR_NODES = _P["boundary_nodes"]   # external node(s) -> country tag (empty for "ring")
@@ -184,7 +340,14 @@ UC_INTEGER_UNITS = False          # False = relaxed (LP) units_on — recommende
 # node, so the balance can always close; unmet demand shows up as ens usage in results.
 ENABLE_ENS = True
 ENS_CAPACITY_MW = 1_000_000.0     # huge -> never the binding limit (2024 value)
-ENS_PRICE_EUR_PER_MWH = 1000.0    # VoLL penalty: above any real generator (2024 value)
+# VoLL raised 1000 -> 5000 (sweep Gate A decision, 2026-07-16): 1000 was a 2024-build
+# placeholder BELOW the defensible VOLL band (3000-10000) and INVERTED below real DSR
+# activation prices (EE00 2000, HR00 2999, NL00 1245.6 in 2030) -> the model shed load
+# before dispatching declared demand response. 5000 restores the backstop ordering:
+# every real generator / DSR band / import price sits below it. Applies to electricity
+# ENS, hydrogen ENS and heat shed alike (all three read this constant).
+# NOTE: changes the base — all pre-2026-07-16 result exports are on the old 1000 basis.
+ENS_PRICE_EUR_PER_MWH = 5000.0
 
 # Approximations / deviations accumulated at runtime for the final audit
 INHERITED_ASSUMPTIONS: list[str] = []

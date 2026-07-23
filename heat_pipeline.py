@@ -324,6 +324,17 @@ def build(year, e_nodes, h2_nodes):
                 continue
             series_mw = series_gjh * GJH_TO_MW
 
+            # Segment devices must exist in the Heat topology. TYNDP's Economic Variants activate
+            # heat demand for a few nodes (e.g. HEV: SK00_HH2 1.5 TWh, LU00_HH2 0.2 TWh) whose
+            # devices are NOT in the (NT-only) HHP topology files — a TYNDP data inconsistency.
+            # Per the no-fabrication rule these segments are SKIPPED + flagged with the dropped TWh
+            # (same convention as UK, which has demand-side codes but no devices).
+            if node not in hp_topo and node not in b_topo:
+                ctx["skipped"].append(
+                    f"{node}_{seg}: demand active ({series_mw.sum()/1e6:.2f} TWh) but NO {seg} "
+                    "devices in the Heat topology -> segment skipped (TYNDP variant/topology gap)")
+                continue
+
             heat_node = f"{node}_{seg}_heat"
             hp_asset = f"{node}_{seg}_heatpump"
             boiler_asset = f"{node}_{seg}_boiler"
@@ -347,10 +358,24 @@ def build(year, e_nodes, h2_nodes):
             add_flow(hp_asset, heat_node, "heat", hp_cap, out_eff=cop)        # output leg (eff=COP)
 
             # --- boiler (fuel -> heat, eff = 1/heat_rate) -----------------------------------
-            bt = b_topo.get(node, {})
+            bt = b_topo.get(node)
+            if bt is None:
+                # device row absent (variant/topology gap): hybrid degrades to HP-only + shed, flagged
+                ctx["skipped"].append(
+                    f"{node}_{seg}: no boiler row in Heat topology -> HP-only (boiler omitted)")
+                bt = {}
             hr = bt.get("heat_rate")
-            if hr is None or hr <= 0:
+            if bt and (hr is None or hr <= 0):
                 raise ValueError(f"HHP: boiler heat_rate missing for {node}_{seg} — STOP.")
+            if not bt:
+                # no boiler: still give the node its shed backstop below; skip the boiler asset
+                shed_cap = max(peak, 1.0)
+                add_asset(shed_asset, "producer", capacity=shed_cap)
+                add_flow(shed_asset, heat_node, "heat", shed_cap, out_eff=1.0, op=voll)
+                ctx["nodes"].append(dict(node=node, seg=seg, heat_node=heat_node, peak_mw=peak,
+                                         annual_twh=float(series_mw.sum()) / 1e6, cop=cop,
+                                         boiler_eff=None))
+                continue
             b_eff = 1.0 / hr
             b_cap = (bt.get("max_cap_gjh") or 0.0) * GJH_TO_MW
             if b_input_kind == "methane":

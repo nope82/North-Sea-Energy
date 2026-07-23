@@ -31,8 +31,17 @@ HOURS = 8760
 
 def _paths(year):
     H = config.HYDROGEN_DIR
+    # Synfuel demand: the Economic Variants ship NO SYNTHETIC_FUELS file -> it deliberately stays
+    # NT+ (TYNDP design). Explicit, logged fallback to the NT demand tree — never silent.
+    dem = config.DEMAND_DIR / str(year) / f"SYNTHETIC_FUELS_{year}.xlsx"
+    nt_dem = getattr(config, "NT_DEMAND_DIR", config.DEMAND_DIR) / str(year) / f"SYNTHETIC_FUELS_{year}.xlsx"
+    if not dem.exists() and nt_dem.exists() and dem != nt_dem:
+        config.note_approximation(
+            f"Synfuels: scenario '{getattr(config, 'TYNDP_SCENARIO', 'NT')}' ships no "
+            f"SYNTHETIC_FUELS_{year}.xlsx -> NT+ synfuel demand retained (TYNDP design).")
+        dem = nt_dem
     return dict(
-        demand=config.DEMAND_DIR / str(year) / f"SYNTHETIC_FUELS_{year}.xlsx",
+        demand=dem,
         lines=H / "SYNTHETIC FUEL LINES 2026.xlsx",
         gens=H / "SYNTHETIC FUEL GENERATORS PROPERTIES.xlsx",
         ratios=H / "CO2 SYNTHETIC FUEL RATIOS.xlsx",

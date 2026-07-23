@@ -110,6 +110,62 @@ def check_inputs(frames):
     results.append(("G8", "MEDIUM", not bad8,
                     "reservoirs inflow-fed and not grid-chargeable"
                     if not bad8 else f"reservoir issues: {bad8}"))
+
+    # G9 — inflow-fed storage cannot structurally OVERFLOW (Tulipa has no spill path; an hour where
+    # inflow > turbine + storage headroom makes the LP INFEASIBLE — caught live on LV00 pondage 2050
+    # after a 310h solve attempt; this check costs seconds and runs pre-solve).
+    bad9 = []
+    if am is not None and "storage_inflows" in am.columns:
+        cap_of = dict(zip(asset_df["asset"], zip(asset_df["capacity"],
+                                                 asset_df.get("capacity_storage_energy", 0))))
+        init_of = dict(zip(am["asset"], am.get("initial_storage_level", [None] * len(am))))
+        for _, r in am[am["storage_inflows"].fillna(0) > 0].iterrows():
+            a = r["asset"]; annual = float(r["storage_inflows"])
+            prof = rp[rp["profile_name"] == f"{a}_inflow"].sort_values("timestep")["value"].to_numpy()
+            if not len(prof):
+                continue
+            turb, cap = (float(x or 0) for x in cap_of.get(a, (0, 0)))
+            lvl = float(init_of.get(a) or 0.0)
+            lvl = 0.0 if pd.isna(lvl) else lvl
+            over = 0.0
+            for v in prof * annual:
+                lvl = max(0.0, lvl + v - turb)
+                if lvl > cap:
+                    over = max(over, lvl - cap); lvl = min(lvl, cap)
+            if over > 1.0:
+                bad9.append(f"{a} overflow {over:,.0f} MWh (turb {turb:.0f} MW, cap {cap:,.0f} MWh)")
+    results.append(("G9", "CRITICAL", not bad9,
+                    "inflow-fed storages structurally feasible (no forced overflow)"
+                    if not bad9 else f"storage overflow -> LP INFEASIBLE: {bad9}"))
+
+    # G10 — investable assets carry complete annuity inputs. Tulipa v0.22 silently
+    # defaults an EMPTY economic/technical_lifetime to 1 YEAR (= full capex charged per
+    # year) and discount_rate to 0 — a wrong-but-feasible model, invisible downstream
+    # (investment_mechanics.md). Also: symmetry demands investability only via
+    # investment_pipeline (never hand-edited), so cost fields must match its hard rules.
+    bad10 = []
+    if am is not None and "investable" in am.columns:
+        inv_assets = set(am[am["investable"].astype(str).str.lower() == "true"]["asset"])
+        if inv_assets:
+            ac = frames.get("asset_commission")
+            a_inv = asset_df[asset_df["asset"].isin(inv_assets)]
+            for col, floor in (("discount_rate", 0.0), ("economic_lifetime", 1.0),
+                               ("technical_lifetime", 1.0)):
+                col_num = pd.to_numeric(a_inv.get(col), errors="coerce")
+                miss = a_inv[col_num.isna() | (col_num <= floor)]["asset"].tolist()
+                if miss:
+                    bad10.append(f"{col} empty/<= {floor:g} on {len(miss)}: {miss[:4]}")
+            if ac is not None:
+                c_inv = ac[ac["asset"].isin(inv_assets)]
+                cost_num = pd.to_numeric(c_inv["investment_cost"], errors="coerce")
+                miss = c_inv[cost_num.isna() | (cost_num <= 0)]["asset"].tolist()
+                if miss:
+                    bad10.append(f"investment_cost empty/<=0 on {len(miss)}: {miss[:4]}")
+        elif getattr(config, "ENABLE_INVESTMENT", False):
+            bad10.append("ENABLE_INVESTMENT=True but zero investable assets in build")
+    results.append(("G10", "CRITICAL", not bad10,
+                    "investable assets have complete annuity inputs (or none investable)"
+                    if not bad10 else f"investment wiring broken: {bad10}"))
     return results
 
 

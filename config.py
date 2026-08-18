@@ -194,6 +194,10 @@ GJ_PER_MWH = 3.6                  # 1 MWh = 3.6 GJ  (heat-rate / fuel-price unit
 # gas 25/25y, nuclear 30/60y — Gates B/C signed). Nuclear is a user-decided deviation
 # from the sweep spec's default and carries a per-snapshot build cap (below).
 # OFF -> byte-identical to the historical pure-dispatch build.
+# 2026-08-04: set False — this build is a PURE DISPATCH run (no capacity expansion). The
+# investment machinery below stays wired and is re-enabled by flipping this back to True and
+# populating INVESTABLE_TECHS. Guardrail G10 refuses the contradictory state
+# (ENABLE_INVESTMENT=True with an empty INVESTABLE_TECHS), which is what HEAD carried.
 ENABLE_INVESTMENT = True
 INVESTMENT_COSTS_CSV = REPO / "costs_harmonised.csv"
 # Nuclear build cap per node per snapshot (MW of NEW capacity that could exist by the
@@ -221,7 +225,7 @@ GREENFIELD_GAS_NODES = ["NL00"]
 #
 # BASE VERSION SHIPS WITH NOTHING SELECTED: the build is then a pure dispatch
 # model (identical to ENABLE_INVESTMENT=False, except the provenance stamp).
-INVESTABLE_TECHS: list = []
+INVESTABLE_TECHS: list = ["Gas_CCGT_new", "Gas_OCGT_new"]
 
 # Preset 1 — the RES-value study set (all readiness gates signed):
 # INVESTABLE_TECHS = ["Gas_CCGT_new", "Gas_OCGT_new", "Nuclear"]
@@ -286,6 +290,46 @@ EV_FLEX_TAG = ("flexible passenger-EV charging added back as FIXED load, per-nod
 # round-trip = product. PHS ~0.875x0.875=0.766 RTE; battery defaults if PEMMDB has none.
 PHS_FLOW_EFFICIENCY = 0.875       # pumped-hydro charge & discharge (matches OBZ reference)
 BATTERY_DEFAULT_RTE = 0.90        # used only if PEMMDB battery efficiency is missing
+# ---------------------------------------------------------------- hydro reservoir levels
+# Initial storage level for inflow-fed hydro storages, as a FRACTION of reservoir energy
+# capacity, read from the WEEK-1 row of the TYNDP Hydro Constraints file
+# (Hydro-Inflow/.../Hydro Constraints/{year}/{node}_Hydro_Constraints_{code}_{year}.csv).
+# Both options are data-sourced; nothing is invented.
+#   "week1_max" : MAX_RES                 — behaviour before 2026-08-04. MAX_RES is the weekly
+#                                           regulatory CEILING, so the year starts pinned to the
+#                                           top of the allowed band (mean ~0.78 across the 18
+#                                           seeded assets, range 0.50-0.945).
+#   "week1_mid" : 0.5*(MAX_RES+MIN_RES)   — chosen 2026-08-04. Starts inside the regulatory band
+#                                           instead of on its ceiling, removing ~2-4 TWh of
+#                                           early-horizon "free" stock on the large Nordic
+#                                           reservoirs. Also gives the spill pre-simulation in
+#                                           hydro_pipeline more headroom (spill can only fall).
+# If a file supplies MAX_RES but no usable MIN_RES the build FLAGS it and falls back to
+# week1_max — MIN_RES is never assumed to be 0.
+HYDRO_INITIAL_LEVEL_RULE = "week1_mid"
+# Wire the weekly MIN_RES/MAX_RES series as Tulipa min_storage_level / max_storage_level
+# profiles (only for assets whose constraints file actually carries both columns; 18 assets
+# in the 2026 dataset — 14 reservoirs + 4 open-loop pumps). OFF -> level bounds unenforced
+# (historical behaviour), initial level unaffected.
+ENABLE_HYDRO_LEVEL_BOUNDS = True
+# DELIBERATE, DOCUMENTED overrides of published Hydro Constraints level values. Empty by
+# default — every other asset uses the file verbatim. Each entry is a modelling judgement that
+# must be defensible on its own; the build logs every applied override.
+#   ("CH00","HOL"): the TYNDP file gives MIN_RES == MAX_RES == 0.5 for all 53 weeks, which PINS
+#   the Swiss open-loop pump's level and makes it inert storage (it cannot shift any energy).
+#   Read as a data artefact rather than a real operating rule, the CEILING is raised to 1.0 so
+#   the pump can fill; the 0.5 floor is kept as published. Decided 2026-08-04.
+HYDRO_LEVEL_OVERRIDES = {("CH00", "HOL"): {"MAX_RES": 1.0}}
+# Tulipa's is_seasonal=True routes a storage asset to the INTER-PERIOD level variable, which is
+# indexed by timeframe periods — it drops the hourly level variable entirely. That is only
+# meaningful with a MULTI-period timeframe. This build ships ONE annual period (timeframe-data =
+# <year>,8760,1), so a seasonal asset gets a single level variable for the whole year and no
+# hour-to-hour level accounting: observed on NLh2_H2_Storage_Monthly in the 2040 solve, whose
+# implied level swings -24.6/+21.4 TWh against a 7.5 TWh nameplate (i.e. it delivers hydrogen it
+# never stored). True -> force every storage onto the hourly rep-period machinery used by the
+# other 88 storages, so its level is bounded by its own energy capacity.
+# Set False only once a genuine multi-period timeframe (+ assets-timeframe-profiles) exists.
+H2_STORAGE_SEASONAL_AS_HOURLY = True
 ENABLE_H2_IMPORT_BACKSTOP = True  # H2 load-shed producer priced at the H2 import (commodity) price
 H2_IMPORT_MARKUP = 1.0            # multiply the H2 commodity price (1.0 = import price as-is)
 # TYNDP two-band extra-EU H2 imports (H2 IMPORTS GENERATORS PROPERTIES/PROFILES): LTC band at

@@ -64,13 +64,19 @@ def extract_h2_storage(year=None) -> pd.DataFrame:
         rows.append(dict(node=node, asset=asset, tulipa_type="storage", carrier="hydrogen",
                          capacity_mw=power,                 # discharge MW (charge asymmetry noted below)
                          capacity_storage_mwh=cap_gwh * 1000.0,
-                         is_seasonal=(flex.lower() in SEASONAL),
+                         is_seasonal=(flex.lower() in SEASONAL
+                                      and not getattr(config, "H2_STORAGE_SEASONAL_AS_HOURLY",
+                                                      False)),
                          storage_charging_efficiency=ce, storage_discharging_efficiency=de,
                          flexibility=flex, charge_mw=load, pemmdb_sheet="H2 STORAGES"))
     config.note_assumption(
         "H2 storage from Hydrogen/H2 STORAGES.xlsx kept PER flexibility class (not collapsed): "
         "one storage asset per (node, Flexibility). MAX POWER->discharge MW, CAPACITY[GWh]->MWh; "
-        "is_seasonal=True for Monthly/Seasonal, False for Daily/Weekly.")
+        "is_seasonal=True for Monthly/Seasonal, False for Daily/Weekly"
+        + (" — OVERRIDDEN to False for all classes (config.H2_STORAGE_SEASONAL_AS_HOURLY): the "
+           "inter-period route needs a multi-period timeframe, and this build has one annual "
+           "period, which would leave a seasonal asset with no hourly level accounting."
+           if getattr(config, "H2_STORAGE_SEASONAL_AS_HOURLY", False) else "."))
     if split_nodes:
         config.note_approximation(
             f"H2 storage de-collapsed into per-class assets (renamed with _<Class> suffix) for "

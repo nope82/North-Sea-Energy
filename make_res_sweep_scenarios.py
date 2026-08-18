@@ -31,7 +31,22 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parent
 SCEN_DIR = REPO / "scenarios"
-CAP2030_ASSET_CSV = REPO / "Inputs must run" / "tulipa_input_north_sea_2026_2030" / "asset.csv"
+# cap_2030 reference: the 2030 build in THIS repo (older copies kept it under
+# "Inputs must run/"; that path is still honoured as a fallback so previously
+# generated scenarios stay reproducible).
+_CAP2030_CANDIDATES = [
+    REPO / "tulipa_input_north_sea_2026_2030" / "asset.csv",     # fresh build in this repo
+    REPO / "Inputs Base Runs" / "2030" / "asset.csv",            # packaged delivery layout
+    REPO / "Inputs must run" / "tulipa_input_north_sea_2026_2030" / "asset.csv",   # legacy copy
+]
+CAP2030_ASSET_CSV = next((p for p in _CAP2030_CANDIDATES if p.exists()),
+                         _CAP2030_CANDIDATES[0])
+if not CAP2030_ASSET_CSV.exists():
+    raise SystemExit(
+        "cap_2030 anchor not found — the sweep formula needs a 2030 build. Looked in:\n  "
+        + "\n  ".join(str(p) for p in _CAP2030_CANDIDATES)
+        + "\nBuild 2030 first (TYNDP_YEAR=2030 python run.py) — do NOT proceed without it, "
+          "every level would silently anchor on the wrong capacities.")
 
 # Gate A: NL-only, four VRE categories. Offshore pattern covers the zone asset AND the
 # radial hub folds (NL00_Wind_Offshore_NL0*) — model_facts.md Cluster F trap #1.

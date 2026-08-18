@@ -10,11 +10,9 @@ from pathlib import Path
 # ---------------------------------------------------------------- repo layout
 REPO = Path(__file__).resolve().parent
 # Point this straight at your data folder (edit if you move it).
-# Default is the Windows OneDrive location; override on another machine by setting
-# the TYNDP_DATA_2026 environment variable (does not change this default path).
-DATA_2026 = Path(os.environ.get(
-    "TYNDP_DATA_2026",
-    r"C:\Users\hernandezsernar\OneDrive - TNO\Documents\Models\Tulipa\Tulip 2026\TYNDP 2026"))
+# Default is the local workspace DATA_2026 folder; override on another machine by
+# setting the TYNDP_DATA_2026 environment variable.
+DATA_2026 = Path(os.environ.get("TYNDP_DATA_2026", REPO / "DATA_2026"))
 
 # Sub-trees (the doubled folder names are how the archive unpacked)
 PEMMDB_DIR   = DATA_2026 / "PEMMDB_2.X" / "PEMMDB_2.X"

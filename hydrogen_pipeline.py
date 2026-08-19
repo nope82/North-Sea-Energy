@@ -9,10 +9,62 @@ from __future__ import annotations
 import pandas as pd
 import config, common
 
+SMR_CCS_CAPTURE = 0.90
+
 
 def _scenario_ok(v):
     s = str(v).strip().lower()
     return s in ("all", "nt", "nationaltrends", "national trends")
+
+
+def _is_ccs(value):
+    return bool(value) is True or str(value).strip().lower() in ("true", "yes", "1")
+
+
+def _smr_dispatch_economics(year, heat_rate, vom, ccs_on):
+    prices = common.load_fuel_and_co2_prices(year)
+    gas_price_gj = prices["fuel_price_eur_per_gj"].get("Gas", 0.0)
+    factors = common.load_co2_emission_factors(year)
+    gas_ef = next((value for key, value in factors.items()
+                   if str(key[0]).lower() == "gas"), 41.04)
+    effective_ef = gas_ef * ((1.0 - SMR_CCS_CAPTURE) if ccs_on else 1.0)
+    return {
+        "producer_efficiency": config.GJ_PER_MWH / heat_rate,
+        "commodity_price": gas_price_gj * heat_rate,
+        "operational_cost": vom + (effective_ef / 1000.0) * heat_rate
+                            * prices["co2_price_eur_per_t"],
+    }
+
+
+def smr_investment_dispatch(year, ccs_on):
+    """Return variant dispatch inputs, using the nearest source year if its fleet is absent."""
+    df = pd.read_excel(config.HYDROGEN_DIR / "SMR.xlsx", sheet_name="TEMPLATE")
+    cols = {c.strip().lower(): c for c in df.columns if isinstance(c, str)}
+    col = lambda sub: next((cols[key] for key in cols if sub in key), None)
+    c_node, c_year, c_scn = col("node"), col("year"), col("scenario")
+    c_cap, c_hr, c_vom, c_ccs = col("capacity [mw"), col("heat rate"), col("vo&m"), col("ccs")
+    candidates = df[
+        df[c_node].map(lambda node: common.in_scope(str(node).strip()))
+        & df[c_scn].map(_scenario_ok)
+        & df[c_ccs].map(_is_ccs).eq(bool(ccs_on))
+    ].copy()
+    candidates["_year"] = pd.to_numeric(candidates[c_year], errors="coerce")
+    candidates["_heat_rate"] = pd.to_numeric(candidates[c_hr], errors="coerce")
+    candidates["_vom"] = pd.to_numeric(candidates[c_vom], errors="coerce")
+    candidates["_capacity"] = pd.to_numeric(candidates[c_cap], errors="coerce").fillna(0.0)
+    candidates = candidates[(candidates["_heat_rate"] > 0) & candidates["_year"].notna()]
+    if candidates.empty:
+        raise ValueError(f"No TYNDP SMR dispatch assumptions found for ccs={ccs_on}")
+    source_year = int(candidates.loc[(candidates["_year"] - year).abs().idxmin(), "_year"])
+    selected = candidates[candidates["_year"] == source_year]
+    weights = selected["_capacity"].clip(lower=0.0)
+    if weights.sum() <= 0:
+        weights = pd.Series(1.0, index=selected.index)
+    heat_rate = float((selected["_heat_rate"] * weights).sum() / weights.sum())
+    vom = float((selected["_vom"].fillna(0.0) * weights).sum() / weights.sum())
+    result = _smr_dispatch_economics(year, heat_rate, vom, bool(ccs_on))
+    result["source_year"] = source_year
+    return result
 
 
 def extract_h2_storage(year=None) -> pd.DataFrame:
@@ -29,7 +81,7 @@ def extract_h2_storage(year=None) -> pd.DataFrame:
     # 'Daily'/'Weekly' -> intra-period.
     SEASONAL = {"monthly", "seasonal"}
 
-    # First pass: collect raw per-(node,flexibility) rows so we know which nodes have >1 class.
+    # First pass: collect raw per-(node, flexibility) rows.
     raw = []
     for _, r in df.iterrows():
         node = str(r[c_node]).strip()
@@ -49,21 +101,21 @@ def extract_h2_storage(year=None) -> pd.DataFrame:
                     float((pd.to_numeric(r[c_ce], errors="coerce") or 100) / 100.0),
                     float((pd.to_numeric(r[c_de], errors="coerce") or 100) / 100.0)))
 
-    from collections import Counter
-    n_classes = Counter(node for node, *_ in raw)          # classes per node
-    split_nodes, asym = [], []
+    split_nodes = sorted({
+        node for node, *_ in raw
+        if len({row[1] for row in raw if row[0] == node}) > 1
+    })
+    asym = []
     rows = []
     for node, flex, cap_gwh, power, load, ce, de in raw:
-        multi = n_classes[node] > 1
-        # de-collapse: one asset per (node, flexibility); suffix only when >1 class (preserve names)
-        asset = f"{node}_H2_Storage_{flex.title()}" if multi else f"{node}_H2_Storage"
-        if multi and node not in split_nodes:
-            split_nodes.append(node)
+        asset = f"{node}_H2_Storage_{flex.title()}"
         if load and power and abs(load - power) > 1.0:
             asym.append(f"{asset}(charge {load:.0f}/discharge {power:.0f} MW)")
         rows.append(dict(node=node, asset=asset, tulipa_type="storage", carrier="hydrogen",
                          capacity_mw=power,                 # discharge MW (charge asymmetry noted below)
                          capacity_storage_mwh=cap_gwh * 1000.0,
+                         energy_to_power_ratio=(cap_gwh * 1000.0 / power if power else 0.0),
+                         charge_capacity_coefficient=(power / load if power and load else 1.0),
                          is_seasonal=(flex.lower() in SEASONAL
                                       and not getattr(config, "H2_STORAGE_SEASONAL_AS_HOURLY",
                                                       False)),
@@ -82,9 +134,10 @@ def extract_h2_storage(year=None) -> pd.DataFrame:
             f"H2 storage de-collapsed into per-class assets (renamed with _<Class> suffix) for "
             f"nodes with multiple flexibility classes: {split_nodes} (interface rename, flagged).")
     if asym:
-        config.note_approximation(
-            "H2 storage charge!=discharge power; asset.capacity uses discharge MW, charge power "
-            f"(MAX LOAD) not separately constrained in this build: {asym}")
+        config.note_assumption(
+            "H2 storage charge!=discharge power: asset.capacity uses MAX POWER (discharge MW); "
+            "the incoming-flow capacity_coefficient MAX POWER/MAX LOAD enforces source charging "
+            f"capacity. Asymmetric assets: {asym}")
     return pd.DataFrame(rows)
 
 
@@ -97,12 +150,8 @@ def extract_smr(year=None) -> pd.DataFrame:
         return next((cols[k] for k in cols if sub in k), None)
     c_node, c_year, c_scn = col("node"), col("year"), col("scenario")
     c_cap, c_hr, c_vom, c_ccs = col("capacity [mw"), col("heat rate"), col("vo&m"), col("ccs")
-    prices = common.load_fuel_and_co2_prices(year)
-    gas_price_gj = prices["fuel_price_eur_per_gj"].get("Gas", 0.0)
-    co2_price = prices["co2_price_eur_per_t"]
     factors = common.load_co2_emission_factors(year)
     gas_ef = next((v for k, v in factors.items() if str(k[0]).lower() == "gas"), 41.04)  # kgCO2/GJ
-    CCS_CAPTURE = 0.90       # SMR-CCS capture rate (documented assumption)
     rows = []
     for _, r in df.iterrows():
         node = str(r[c_node]).strip()
@@ -118,30 +167,42 @@ def extract_smr(year=None) -> pd.DataFrame:
         hr = pd.to_numeric(r[c_hr], errors="coerce")          # GJ(gas input)/MWh(H2 out)
         vom = pd.to_numeric(r[c_vom], errors="coerce") or 0.0
         hr = float(hr) if (hr and hr > 0) else 0.0
-        eff = (config.GJ_PER_MWH / hr) if hr > 0 else 1.0
-        ccs_on = bool(r[c_ccs]) is True or str(r[c_ccs]).strip().lower() in ("true", "yes", "1")
-        commodity = gas_price_gj * hr                          # EUR/MWh_H2 gas cost
-        ef_eff = gas_ef * ((1.0 - CCS_CAPTURE) if ccs_on else 1.0)   # kgCO2/GJ after capture
-        carbon = (ef_eff / 1000.0) * hr * co2_price            # EUR/MWh_H2 (techno's formula)
-        rows.append(dict(node=node, asset=f"{node}_Steam_methane_reformer", tulipa_type="producer",
-                         carrier="hydrogen", capacity_mw=float(cap), efficiency=eff,
-                         operational_cost=float(vom + carbon), commodity_price=float(commodity),
+        ccs_on = _is_ccs(r[c_ccs])
+        economics = _smr_dispatch_economics(year, hr, float(vom), ccs_on)
+        ef_eff = gas_ef * ((1.0 - SMR_CCS_CAPTURE) if ccs_on else 1.0)
+        stem = "Steam_methane_reformer_CCS" if ccs_on else "Steam_methane_reformer"
+        rows.append(dict(node=node, asset=f"{node}_{stem}", tulipa_type="producer",
+                 carrier="hydrogen", capacity_mw=float(cap),
+                 efficiency=economics["producer_efficiency"],
+                 operational_cost=economics["operational_cost"],
+                 commodity_price=economics["commodity_price"],
                          emission_factor=float(ef_eff / 1000.0 * hr),  # tCO2/MWh_H2 (reportable)
                          ccs=ccs_on, pemmdb_sheet="SMR"))
     config.note_assumption(
-        "SMR from Hydrogen/SMR.xlsx modelled as an H2 PRODUCER (gas cost + CO2 in SRMC, like "
+        "SMR from Hydrogen/SMR.xlsx split into separate Steam_methane_reformer and "
+        "Steam_methane_reformer_CCS H2 PRODUCERS (gas cost + CO2 in SRMC, like "
         "Hydrogen_CCGT), NOT an explicit CH4->H2 conversion: efficiency=3.6/HEAT RATE; "
         "commodity=gas price x heat rate; operational_cost=VO&M + (gas EF/1000 x heat rate x CO2 price); "
-        f"SMR-CCS captures {CCS_CAPTURE:.0%}.")
+        f"SMR-CCS captures {SMR_CCS_CAPTURE:.0%}.")
     config.note_approximation(
         "SMR methane sourced via a gas commodity PRICE in SRMC (no explicit EU-wide gas fuel object / "
         "CH4 carrier yet) — consistent with the CO2-in-SRMC choice; EU gas object is the later upgrade.")
     if rows:
         g = pd.DataFrame(rows)
-        return g.groupby(["node", "asset", "tulipa_type", "carrier"], as_index=False).agg(
-            capacity_mw=("capacity_mw", "sum"), efficiency=("efficiency", "mean"),
-            operational_cost=("operational_cost", "mean"), commodity_price=("commodity_price", "mean"),
-            emission_factor=("emission_factor", "mean"))
+        grouped = []
+        for keys, part in g.groupby(
+                ["node", "asset", "tulipa_type", "carrier", "ccs"], sort=False):
+            capacity = float(part["capacity_mw"].sum())
+            weights = part["capacity_mw"] / capacity
+            grouped.append(dict(
+                node=keys[0], asset=keys[1], tulipa_type=keys[2], carrier=keys[3], ccs=keys[4],
+                capacity_mw=capacity,
+                efficiency=float((part["efficiency"] * weights).sum()),
+                operational_cost=float((part["operational_cost"] * weights).sum()),
+                commodity_price=float((part["commodity_price"] * weights).sum()),
+                emission_factor=float((part["emission_factor"] * weights).sum()),
+                pemmdb_sheet="SMR"))
+        return pd.DataFrame(grouped)
     return pd.DataFrame(rows)
 
 

@@ -36,6 +36,43 @@ def schema_columns(json_file=None) -> dict[str, list[str]]:
     return {t: list(cols.keys()) for t, cols in spec.items()}
 
 
+def materialize_defaults(frames: dict[str, pd.DataFrame], json_file=None) -> None:
+    """Apply every non-null schema default before CSV export."""
+    path = json_file or config.TEMPLATE_JSON
+    with open(path) as fh:
+        spec = json.load(fh)
+
+    def boolean(value, default, table, column):
+        if pd.isna(value) or value == "":
+            return bool(default)
+        if isinstance(value, bool):
+            return value
+        if isinstance(value, (int, float)) and value in (0, 1):
+            return bool(value)
+        normalized = str(value).strip().lower()
+        if normalized in {"true", "1"}:
+            return True
+        if normalized in {"false", "0"}:
+            return False
+        raise ValueError(f"{table}.{column}: invalid Boolean value {value!r}")
+
+    for table, frame in frames.items():
+        if table not in spec:
+            continue
+        for column, column_spec in spec[table].items():
+            if "default" not in column_spec or column_spec["default"] is None:
+                continue
+            default = column_spec["default"]
+            if column not in frame:
+                frame[column] = default
+                continue
+            if column_spec.get("type") == "BOOLEAN":
+                frame[column] = frame[column].map(
+                    lambda value: boolean(value, default, table, column))
+            else:
+                frame[column] = frame[column].replace("", pd.NA).fillna(default)
+
+
 def align_to_template(df: pd.DataFrame, template: pd.DataFrame) -> pd.DataFrame:
     """Keep only contract columns, in contract order; warn on anything dropped."""
     extra = [c for c in df.columns if c not in template.columns]

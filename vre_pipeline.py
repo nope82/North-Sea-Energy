@@ -24,9 +24,6 @@ def _pecd_path(node, tech, year):
         return d / f"Solar PV Rooftop {node}.csv"
     return None
 
-
-VRE_TECH = ["Wind_Onshore", "Wind_Offshore", "Solar_Photovoltaic", "Solar_Rooftop"]
-
 # Horizon years that ship PECD files (used for the same-node nearest-year fallback below).
 _PECD_HORIZONS = [2030, 2035, 2040, 2050]
 
@@ -54,20 +51,21 @@ def _pecd_file(node, tech, year):
 def _read_cf(path) -> pd.Series | None:
     if not path.exists():
         return None
-    df = pd.read_csv(path, header=None)
+    header = pd.read_csv(path, header=None, nrows=50)
     date_row = None
-    for r in range(min(20, len(df))):
-        if str(df.iloc[r, 0]).strip().lower() == "date":
+    for r in range(len(header)):
+        if str(header.iloc[r, 0]).strip().lower() == "date":
             date_row = r
             break
     if date_row is None:
         return None
-    ws_labels = df.iloc[date_row]
-    data = df.iloc[date_row + 1:].reset_index(drop=True)
-    col = common.select_weather_column(data, ws_labels)
+    ws_labels = header.iloc[date_row]
+    sample = header.iloc[date_row + 1:].reset_index(drop=True)
+    col = common.select_weather_column(sample, ws_labels)
     if col is None:
         return None
-    s = pd.to_numeric(data[col], errors="coerce").fillna(0.0).clip(0.0, 1.0)
+    selected = pd.read_csv(path, header=None, usecols=[col])
+    s = pd.to_numeric(selected.iloc[date_row + 1:, 0], errors="coerce").fillna(0.0).clip(0.0, 1.0)
     return s.iloc[:HOURS].reset_index(drop=True)
 
 

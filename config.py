@@ -10,9 +10,17 @@ from pathlib import Path
 # ---------------------------------------------------------------- repo layout
 REPO = Path(__file__).resolve().parent
 # Point this straight at your data folder (edit if you move it).
-# Default is the local workspace DATA_2026 folder; override on another machine by
-# setting the TYNDP_DATA_2026 environment variable.
-DATA_2026 = Path(os.environ.get("TYNDP_DATA_2026", REPO / "DATA_2026"))
+# Default is the workspace-local DATA_2026 folder; override on another machine by setting
+# the TYNDP_DATA_2026 environment variable.
+DATA_2026 = Path(os.environ.get(
+    "TYNDP_DATA_2026",
+    str(REPO / "DATA_2026")))
+DATA_2024 = Path(os.environ.get(
+    "TYNDP_DATA_2024",
+    str(REPO / "DATA_2024")))
+TYNDP2024_SUPPLY_INPUTS = Path(os.environ.get(
+    "TYNDP2024_SUPPLY_INPUTS",
+    str(DATA_2024 / "20231103 - Final Supply Inputs for TYNDP 2024 Scenarios.xlsx")))
 
 # Sub-trees (the doubled folder names are how the archive unpacked)
 PEMMDB_DIR   = DATA_2026 / "PEMMDB_2.X" / "PEMMDB_2.X"
@@ -44,6 +52,47 @@ SELECTED_YEAR = int(os.environ.get("TYNDP_YEAR", SELECTED_YEAR))
 if SELECTED_YEAR not in (2030, 2035, 2040, 2050):
     raise SystemExit(f"config.SELECTED_YEAR={SELECTED_YEAR} is not a TYNDP horizon. "
                      "Allowed: 2030, 2035, 2040, 2050 (per the data on disk).")
+
+# TYNDP2024 pathway used for scenario-specific investment ceilings in TRAJECTORY.xlsx.
+# Rows marked "All" remain common to both pathways. Override scripted runs with
+# TYNDP2024_PATHWAY=DE or TYNDP2024_PATHWAY=GA.
+TYNDP2024_PATHWAY = os.environ.get("TYNDP2024_PATHWAY", "DE").upper()
+_TYNDP2024_PATHWAYS = {"DE": "Distributed Energy", "GA": "Global Ambition"}
+if TYNDP2024_PATHWAY not in _TYNDP2024_PATHWAYS:
+    raise SystemExit(
+        f"config.TYNDP2024_PATHWAY={TYNDP2024_PATHWAY!r} is not supported. "
+        "Allowed: 'DE' (Distributed Energy), 'GA' (Global Ambition).")
+
+# A snapshot always reads and emits one native TYNDP year. Keeping the run purpose explicit
+# prevents a dispatch run, a brownfield investment run and a greenfield investment run from
+# silently sharing different assumptions under the same configuration.
+MODEL_MODE = os.environ.get("TULIPA_MODEL_MODE", "investment_snapshot")
+_SNAPSHOT_MODES = {"dispatch_snapshot", "investment_snapshot", "greenfield_snapshot"}
+if MODEL_MODE not in _SNAPSHOT_MODES:
+    raise SystemExit(
+        f"config.MODEL_MODE={MODEL_MODE!r} is not implemented. Allowed now: "
+        f"{sorted(_SNAPSHOT_MODES)}. Fully endogenous multi-year expansion is the next phase: "
+        "assemble each native TYNDP year, link investment vintages to later milestones, and add "
+        "asset retirement dates before enabling it.")
+
+MILESTONE_YEARS = (SELECTED_YEAR,)
+ENABLE_INVESTMENT = MODEL_MODE != "dispatch_snapshot"
+_PREVIOUS_TYNDP_YEAR = {2035: 2030, 2040: 2035, 2050: 2040}
+# Investment snapshots represent additions from the preceding native TYNDP horizon to the
+# selected horizon. There is no earlier TYNDP2026 horizon for 2030, so that case is greenfield.
+# Explicit greenfield_snapshot remains greenfield for every selected year; dispatch uses the
+# selected-year fleet. Demand, weather and operating economics always use SELECTED_YEAR.
+GREENFIELD = MODEL_MODE == "greenfield_snapshot" or (
+    MODEL_MODE == "investment_snapshot" and SELECTED_YEAR == 2030)
+EXISTING_CAPACITY_YEAR = (
+    _PREVIOUS_TYNDP_YEAR[SELECTED_YEAR]
+    if MODEL_MODE == "investment_snapshot" and SELECTED_YEAR > 2030
+    else SELECTED_YEAR)
+
+# TODO(endogenous multi-year): add retirement dates/vintage survival rules, then support:
+# - a 2030 TYNDP starting fleet with investments surviving into later milestones;
+# - greenfield investment over one or several milestones.
+# Do not recreate this by copying one selected-year snapshot to several milestone labels.
 
 # ---------------------------------------------------------------- TYNDP scenario selector
 # One selector for the TYNDP scenario the pipeline reads (Phase-1 diff report, 2026-07-09):
@@ -96,7 +145,11 @@ TYNDP_SCENARIO_NOTE = (
 # every CSV self-identifies by path. Examples: NT-2030 -> ..._2030 ; HEV-2040 -> ..._hev ;
 # HEV-2035 radial -> ..._2035_hev ; NT-2040 hub -> ..._obz.
 _year_suffix = "" if SELECTED_YEAR == 2040 else f"_{SELECTED_YEAR}"
-OUTPUT_DIR = REPO / ("tulipa_input_north_sea_2026" + _year_suffix + _scen_suffix)
+_mode_suffix = {"dispatch_snapshot": "_dispatch", "investment_snapshot": "",
+                "greenfield_snapshot": "_greenfield"}[MODEL_MODE]
+_pathway_suffix = f"_{TYNDP2024_PATHWAY.lower()}" if ENABLE_INVESTMENT else ""
+OUTPUT_DIR = REPO / ("tulipa_input_north_sea_2026" + _year_suffix + _scen_suffix
+                     + _pathway_suffix + _mode_suffix)
 
 # ---------------------------------------------------------------- perimeter (switchable)
 # PERIMETER selects the modelled footprint. "north_sea" reproduces the original 7-node build
@@ -148,7 +201,6 @@ ONSHORE_NODES = _P["onshore_nodes"]
 # The demand / PECD sheets carry many weather scenarios as columns "WS###".
 # FIRST BUILD: a single average/central year. If exactly one WS column is
 # populated we use it; otherwise we pick the central one. Never hardcoded past here.
-WEATHER_MODE = "single_central"   # later: "three_weighted"
 # The ONE canonical weather column, pinned explicitly (2026-07 input audit). TYNDP NT+ 2040 runs
 # exactly three climate years — WS065=CMR5_2039, WS071=ECE3_2035, WS077=ECE3_2041 (the only
 # populated columns in the demand files, and the three the KPI dashboard reports). Demand/heat/
@@ -179,7 +231,6 @@ WEATHER_TAG = ("single weather year - not probability-weighted, "
                "not for adequacy conclusions")
 
 # ---------------------------------------------------------------- physics constants
-H2_LHV_MWH_PER_KG = 0.03333       # 1 kg H2 = 33.33 kWh (LHV)
 GJ_PER_MWH = 3.6                  # 1 MWh = 3.6 GJ  (heat-rate / fuel-price unit bridge)
 
 # CO2 price seed comes from the per-scenario price workbook (TYNDP value), not here.
@@ -190,40 +241,40 @@ GJ_PER_MWH = 3.6                  # 1 MWh = 3.6 GJ  (heat-rate / fuel-price unit
 # {node}_Nuclear investable SYMMETRICALLY (base and every sweep arm; sweep spec cardinal
 # rule 1), with annuity inputs from costs_harmonised.csv (real 2024 EUR, r=4% real,
 # gas 25/25y, nuclear 30/60y — Gates B/C signed). Nuclear is a user-decided deviation
-# from the sweep spec's default and carries a per-snapshot build cap (below).
-# OFF -> byte-identical to the historical pure-dispatch build.
-# 2026-08-04: set False — this build is a PURE DISPATCH run (no capacity expansion). The
-# investment machinery below stays wired and is re-enabled by flipping this back to True and
-# populating INVESTABLE_TECHS. Guardrail G10 refuses the contradictory state
-# (ENABLE_INVESTMENT=True with an empty INVESTABLE_TECHS), which is what HEAD carried.
-ENABLE_INVESTMENT = True
+# from the sweep spec's default and uses TYNDP2024 National Trends node/year caps below.
+# dispatch_snapshot disables this; both investment snapshot modes enable it.
 INVESTMENT_COSTS_CSV = REPO / "costs_harmonised.csv"
-# Nuclear build cap per node per snapshot (MW of NEW capacity that could exist by the
-# target year, counted from ~2026): 2 EPR-class units by 2035, doubling per further
-# ~5y horizon. FR historically sustained ~3 units/yr -> factor 2. LOW-confidence
-# planning numbers by design; the sweep's V6 check flags any binding cap.
-NUCLEAR_INVESTMENT_LIMIT_MW = {2030: 1600.0, 2035: 3200.0, 2040: 6400.0, 2050: 12800.0}
-NUCLEAR_LIMIT_NODE_FACTOR = {"FR00": 2.0}
-# Greenfield gas (sweep Gate A option-1, 2026-07-16): TYNDP NT phases new gas OUT of some
-# fleets (NL00 has no Gas_CCGT_new row in 2040/2050, no Gas_OCGT_new in 2050). For the
-# NL-only sweep the level=0.00 counterfactual must be able to build gas AT the perturbed
-# node, or the curve measures import limits + ENS instead of RES-vs-gas economics (spec
-# §7 "expected cause #2"). For listed nodes, investment_pipeline synthesises a
-# zero-initial-capacity investable CCGT_new/OCGT_new clone (SRMC copied from the
-# year's uniform fleet value) whenever the row is absent. Symmetric: base + all arms.
+# Greenfield gas: investment_pipeline automatically adds a zero-initial matching *_new option
+# wherever an *_old CCGT/OCGT fleet exists but the TYNDP snapshot has no new row. This ensures
+# an existing technology remains available for future investment. Nodes listed here are EXTRA
+# overrides for cases with no old fleet; NL00 is retained explicitly for sweep continuity.
 GREENFIELD_GAS_NODES = ["NL00"]
 
 # ---------------------------------------------------------------- investable selection
 # >>> THE KNOB: which technologies the optimiser may BUILD. <<<
 # Assets are matched on the name suffix "_{stem}" ({node}_Gas_CCGT_new etc.);
-# _MR must-run splits and hub-folded offshore assets (_Wind_Offshore_<hub>) are
-# never made investable. Every stem listed here must have rows in
+# offshore wind also matches hub-profile assets (_Wind_Offshore_<hub>). _MR
+# must-run splits are never made investable. Every stem listed here must have rows in
 # costs_harmonised.csv — regenerate via extract_technology_costs.py (its
 # CANDIDATES table defines cost source, discount rate and lifetimes per stem).
 #
-# BASE VERSION SHIPS WITH NOTHING SELECTED: the build is then a pure dispatch
-# model (identical to ENABLE_INVESTMENT=False, except the provenance stamp).
-INVESTABLE_TECHS: list = ["Gas_CCGT_new", "Gas_OCGT_new"]
+# H2 storage, the single collapsed electrolyser, new four-hour utility batteries, and
+# VRE technologies are investable by default. Final Supply Inputs caps the supported set.
+# Offshore wind candidates follow TYNDP2026 source geography/profiles and use country-total
+# LOW/HIGH ceilings from TYNDP2024 Final Supply Inputs sheet 1.3.
+# Hydrogen CCGT/OCGT options are synthesised at every electricity node whose country has an H2
+# demand bus; source-fleet technology parameters are retained and additions remain uncapped.
+INVESTABLE_TECHS: list = ["H2_Storage_Daily", "H2_Storage_Monthly", "Electrolyser",
+                          "Battery_Storage_4h", "Steam_methane_reformer",
+                          "Steam_methane_reformer_CCS", "Wind_Onshore",
+                          "Wind_Offshore", "Solar_Photovoltaic", "Solar_Rooftop", "Nuclear",
+                          "Gas_CCGT_new", "Gas_OCGT_new", "Gas_CCGT_CCS",
+                          "Hydrogen_CCGT", "Hydrogen_OCGT"]
+
+# Intentionally fixed: Biofuel rows are converted portions of existing host plants, not a
+# homogeneous new-build technology. Other_RES combines small biomass, geothermal, marine and
+# waste behind one node-level capacity/profile, so one CAPEX would create a fictitious technology.
+# Neither category is added to INVESTABLE_TECHS unless the source fleet is disaggregated first.
 
 # Preset 1 — the RES-value study set (all readiness gates signed):
 # INVESTABLE_TECHS = ["Gas_CCGT_new", "Gas_OCGT_new", "Nuclear"]
@@ -233,14 +284,62 @@ INVESTABLE_TECHS: list = ["Gas_CCGT_new", "Gas_OCGT_new"]
 #                     "Wind_Onshore", "Solar_Photovoltaic", "Solar_Rooftop",
 #                     "Wind_Offshore"]
 #
-# NOT SUPPORTED as investable in this version: Battery_Storage / hydro storage /
-# electrolysers. They need the separate investment_cost_storage_energy (EUR/MWh)
-# wiring; making them investable on EUR/MW alone is a ~4x error on a 4h battery.
+# Existing Battery_Storage fleets use the PEMMDB "Battery Utility Scale" rows, retain their
+# source MWh/MW ratios, and are dispatch-only. Residential batteries are excluded.
+# New utility battery options use the separate Battery_Storage_4h stem: 1 MW / 4 MWh,
+# 90% round-trip efficiency, and bundled TYNDP CAPEX/FOM per MW. Hydro storage remains
+# unsupported as investable because it requires site-specific potential and inflow data.
+# Electrolysers use the single asset stem "Electrolyser" after dispatch aggregation.
+# Onshore PEM is the representative cost technology, with 7% real WACC, 25-year economic
+# and technical lifetimes. Source costs are per MW_e and are converted to the model's MW_H2
+# capacity basis using each node asset's weighted source efficiency. Final Supply Inputs has
+# no electrolyser capacity trajectory, so these candidates are uncapped.
+# Zero-initial 1 MW_H2 options are added at every electricity node that has a corresponding
+# country H2 demand bus; nodes without source capacity use the existing fleet's aggregate
+# MW_H2/MW_e efficiency for the selected snapshot.
+# SMR and SMR-CCS use separate 1 MW_H2 investment options at every H2 demand node. Both use
+# TYNDP 2024's 2017-EUR SMR base costs, inflated to 2024 with Eurostat EU27 HICP; CCS applies
+# ETM's 33.7% investment uplift. SMR uses TYNDP's 4% WACC; CCS uses 7% as a new technology;
+# both use 25-year lifetimes. No separate CCS FOM is available, so SMR FOM is reused. CCS is
+# LOW confidence because ETM's cost uplift represents 66.9% capture while TYNDP dispatch
+# retains 90% capture.
+# H2 Daily/Monthly storage is supported with explicit investment_cost_storage_energy
+# (EUR/MWh) and fixed source duration wiring below.
 
 # Optional per-tech build caps: stem -> {year: MW per node per snapshot}, with
 # per-node multipliers. Stems without an entry are UNCAPPED (watch sweep check V6).
-INVESTMENT_LIMITS_MW = {"Nuclear": NUCLEAR_INVESTMENT_LIMIT_MW}
-INVESTMENT_LIMIT_NODE_FACTOR = {"Nuclear": NUCLEAR_LIMIT_NODE_FACTOR}
+INVESTMENT_LIMITS_MW = {}
+INVESTMENT_LIMIT_NODE_FACTOR = {}
+
+# Capacity ceilings come from TYNDP2024 Final Supply Inputs for solar, wind and nuclear.
+# DE selects LOW and GA selects HIGH. Solar total PV is split into rooftop/utility with the
+# workbook's rooftop share. Offshore rows are aggregated by country because offshore zones
+# are folded into host-zone profile assets. The sheet 1.6 utility-battery trajectory is
+# explicitly NOT used as a ceiling: it is no longer realistic against TYNDP2026/NCEP capacities,
+# so new four-hour utility batteries remain uncapped.
+# The workbook has no electrolyser capacity trajectory, so electrolysers remain uncapped.
+# The workbook has no H2-storage, SMR, gas, CCS or hydrogen-turbine potentials.
+ENABLE_TYNDP2024_SUPPLY_LIMITS = True
+
+# H2 storage uses one assumed energy-CAPEX series (EUR/MWh) and power FOM series
+# (EUR/MW/year); there is no separate power CAPEX. TYNDP2024's "Additional techno-economic
+# parameters" leaves hydrogen-storage CAPEX/OPEX/FOM blank and supplies only a 40-year
+# assumed lifetime. The same provisional series is applied to Daily and Monthly because
+# the TYNDP2026 H2 STORAGES workbook identifies flexibility, not physical storage technology.
+H2_STORAGE_INVESTMENT_COSTS = {
+    2030: {"investment_cost_storage_energy": 2000.0, "fixed_cost": 40.0},
+    2035: {"investment_cost_storage_energy": 1750.0, "fixed_cost": 35.0},
+    2040: {"investment_cost_storage_energy": 1500.0, "fixed_cost": 30.0},
+    2045: {"investment_cost_storage_energy": 1350.0, "fixed_cost": 27.0},
+    2050: {"investment_cost_storage_energy": 1200.0, "fixed_cost": 24.0},
+}
+# TYNDP 2024 classifies hydrogen storage in ETM as a new/immature technology and uses
+# 7% WACC: https://tyndp2024.energytransitionmodel.com/scenario/costs/wacc/weighted-average-cost-of-capital-wacc
+# The source cost table does not provide lifetimes; 40 years economic and technical life
+# are explicit modelling assumptions applied equally to Daily and Monthly storage.
+H2_STORAGE_DISCOUNT_RATE = 0.07
+H2_STORAGE_ECONOMIC_LIFETIME_Y = 40
+H2_STORAGE_TECHNICAL_LIFETIME_Y = 40
 ENABLE_HEAT_HHP = True            # Register: include HHPs (two heat nodes/country)
 ENABLE_DSR = True                 # Register: DSR as priced producer
 # PEMMDB 'Other RES' sheet (Small Biomass/Geothermal/Marine/Waste): must-run-like producer per

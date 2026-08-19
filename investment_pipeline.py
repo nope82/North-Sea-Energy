@@ -7,8 +7,8 @@ table is where a new technology gets its cost provenance). Per-tech build caps:
 config.INVESTMENT_LIMITS_MW. _MR must-run splits are never made investable.
 For the signed RES-value study selection and its rationale see docs/.
 
-Costs come from costs_harmonised.csv (real 2024 EUR, Gate B/C signed provenance —
-see cost_provenance.md / cost_conversion.md). Never hardcode a cost here.
+Producer costs come from costs_harmonised.csv (real 2024 EUR, Gate B/C signed
+provenance). H2 storage uses the explicit TYNDP 2024 methodology series in config.py.
 
 Tulipa v0.22 semantics this relies on 
 see investment_mechanics.md:
@@ -19,6 +19,8 @@ see investment_mechanics.md:
   hard checks below and guardrail G10;
 - units_on <= initial + invested units, so UC-flagged assets may be investable;
 - asset-commission.investment_limit caps invested MW per commission year.
+- fixed-ratio H2 storage charges investment_cost_storage_energy [CUR/MWh] on
+    capacity [MW/unit] x energy_to_power_ratio [h] x invested_units.
 """
 from __future__ import annotations
 import re
@@ -27,43 +29,283 @@ import pandas as pd
 
 import config
 
+H2_STORAGE_TARGETS = {"H2_Storage_Daily", "H2_Storage_Monthly"}
+BATTERY_4H_TARGET = "Battery_Storage_4h"
+SMR_TARGETS = {"Steam_methane_reformer", "Steam_methane_reformer_CCS"}
+TYNDP2024_SUPPLY_TECHS = {
+    "Solar_Rooftop", "Solar_Photovoltaic", "Wind_Onshore", "Wind_Offshore",
+    "Nuclear",
+}
+TYNDP2024_CAPPED_TECHS = set(TYNDP2024_SUPPLY_TECHS)
+
 def _targets() -> dict:
     """Selection lives in config.INVESTABLE_TECHS (colleague knob). Assets match on
-    the exact name suffix '_{stem}' — hub-folded offshore (_Wind_Offshore_<hub>)
-    and _MR splits never match."""
-    return {stem: re.compile(rf"_{re.escape(stem)}$")
-            for stem in getattr(config, "INVESTABLE_TECHS", [])}
+    the exact name suffix '_{stem}'. Offshore wind additionally matches folded hub
+    assets named '_Wind_Offshore_<hub>'; _MR splits never match."""
+    return {
+        stem: re.compile(
+            rf"_{re.escape(stem)}(?:_[^_]+)?$" if stem == "Wind_Offshore"
+            else rf"_{re.escape(stem)}$")
+        for stem in getattr(config, "INVESTABLE_TECHS", [])
+    }
 
 
-def _load_costs(year: int, targets: dict) -> dict[str, dict]:
+def _load_costs(years: list[int], targets: dict) -> dict[int, dict[str, dict]]:
     df = pd.read_csv(config.INVESTMENT_COSTS_CSV)
-    df = df[df["target_year"] == year]
-    costs = {r["asset"]: r for _, r in df.iterrows()}
-    missing = [stem for stem in targets if stem not in costs]
+    df = df[df["target_year"].isin(years)]
+    costs = {
+        year: {r["asset"]: r for _, r in df[df["target_year"] == year].iterrows()}
+        for year in years
+    }
+    missing = [(year, stem) for year in years for stem in targets if stem not in costs[year]]
     if missing:
         raise ValueError(
-            f"[investment] costs_harmonised.csv has no rows for {missing} in {year} — "
+            f"[investment] costs_harmonised.csv has no rows for year/technology pairs {missing} — "
             "either remove them from config.INVESTABLE_TECHS or add them to the "
             "CANDIDATES table in extract_technology_costs.py and re-run it "
             "(no investable asset without signed costs — Gate B/C discipline).")
     return costs
 
 
-def _ensure_greenfield_gas(frames: dict, year: int) -> list[str]:
-    """Synthesise zero-initial-capacity CCGT_new/OCGT_new rows at config.GREENFIELD_GAS_NODES
-    where the TYNDP fleet has none (Gate A option-1). Clone discipline: UC/min-op/ramps =
-    median of the year's existing same-stem fleet; SRMC = the year's uniform fleet value
-    (asserted unique); unit size 100 MW (generic new unit); initial_units = 0."""
+def _interpolate_limits(
+        native: dict[tuple[str, str, int], float], years: list[int]
+) -> dict[tuple[str, str, int], float]:
+    limits = {}
+    pairs = {(stem, node) for stem, node, _ in native}
+    for stem, node in pairs:
+        series = pd.Series(
+            {year: value for (source_stem, source_node, year), value in native.items()
+             if source_stem == stem and source_node == node}, dtype=float).sort_index()
+        expanded = series.reindex(sorted(set(series.index) | set(years))).interpolate(
+            method="index", limit_area="inside")
+        for year in years:
+            if year in expanded.index and pd.notna(expanded.loc[year]):
+                limits[(stem, node, year)] = max(0.0, float(expanded.loc[year]))
+    return limits
+
+
+def _load_tyndp2024_supply_limits(years: list[int]) -> dict[tuple[str, str, int], float]:
+    """Load total-capacity ceilings from Final Supply Inputs (DE->LOW, GA->HIGH)."""
+    if not getattr(config, "ENABLE_TYNDP2024_SUPPLY_LIMITS", False):
+        return {}
+    path = config.TYNDP2024_SUPPLY_INPUTS
+    if not path.exists():
+        raise FileNotFoundError(f"TYNDP2024 Final Supply Inputs are missing: {path}")
+    native = {}
+
+    def number(value):
+        if isinstance(value, str):
+            value = re.sub(r"[\s,\u00a0\u202f]", "", value)
+        return pd.to_numeric(value, errors="coerce")
+
+    def rows(sheet, node_column):
+        raw = pd.read_excel(path, sheet_name=sheet, header=None).iloc[4:].copy()
+        raw[node_column] = raw[node_column].astype(str).str.strip()
+        return raw[raw[node_column].str.match(r"^[A-Z]{2}[A-Z0-9]{2}$")]
+
+    # Solar sheet gives total PV plus the rooftop share; derive the two model technologies.
+    solar = rows("1.1.", 1)
+    solar_columns = [2, 3, 4] if config.TYNDP2024_PATHWAY == "DE" else [7, 8, 9]
+    for year, total_column, share_column in zip((2030, 2040, 2050), solar_columns, (11, 12, 13)):
+        for _, row in solar.iterrows():
+            total = number(row[total_column])
+            share = number(row[share_column])
+            if pd.isna(total) or pd.isna(share) or not 0 <= float(share) <= 1:
+                raise ValueError(
+                    f"Final Supply Inputs 1.1. invalid solar total/share for {row[1]}/{year}")
+            native[("Solar_Rooftop", row[1], year)] = float(total) * float(share)
+            native[("Solar_Photovoltaic", row[1], year)] = float(total) * (1.0 - float(share))
+
+    simple_sheets = {
+        "Wind_Onshore": ("1.2.", 1),
+        "Nuclear": ("1.4.", 1),
+    }
+    for stem, (sheet, node_column) in simple_sheets.items():
+        raw = rows(sheet, node_column)
+        columns = [2, 3, 4] if node_column == 1 else [3, 4, 5]
+        if config.TYNDP2024_PATHWAY == "GA":
+            columns = [7, 8, 9] if node_column == 1 else [8, 9, 10]
+        for year, column in zip((2030, 2040, 2050), columns):
+            for _, row in raw.iterrows():
+                value = number(row[column])
+                if pd.isna(value):
+                    # Blank source ceiling means no supported investment potential.
+                    value = 0.0
+                native[(stem, row[node_column], year)] = float(value)
+    return _interpolate_limits(native, years)
+
+
+def _load_tyndp2024_offshore_limits(years: list[int]) -> dict[tuple[str, int], float]:
+    """Load LOW(DE)/HIGH(GA) offshore total-capacity ceilings, aggregated by country."""
+    path = config.TYNDP2024_SUPPLY_INPUTS
+    if not path.exists():
+        raise FileNotFoundError(f"TYNDP2024 offshore supply inputs are missing: {path}")
+    raw = pd.read_excel(path, sheet_name="1.3.", header=None)
+    header = raw.iloc[3]
+    node_column = 1
+    if str(header.iloc[node_column]).strip().lower() != "country":
+        raise ValueError("TYNDP2024 Final Supply Inputs sheet 1.3. has an unexpected layout")
+    if config.TYNDP2024_PATHWAY == "DE":
+        year_columns = {int(header.iloc[column]): column for column in range(2, 7)}
+    else:
+        year_columns = {int(header.iloc[column]): column for column in range(12, 15)}
+    values = raw.iloc[4:].copy()
+    values[node_column] = values[node_column].astype(str).str.strip()
+    values = values[values[node_column].str.match(r"^[A-Z]{2}")]
+
+    native = {}
+    for year, column in year_columns.items():
+        numeric = pd.to_numeric(values[column], errors="coerce")
+        for country, group in values.assign(_value=numeric).groupby(
+                values[node_column].str[:2]):
+            native[(country, year)] = float(group["_value"].fillna(0.0).sum())
+
+    limits = {}
+    for country in {key[0] for key in native}:
+        series = pd.Series(
+            {year: value for (source_country, year), value in native.items()
+             if source_country == country}, dtype=float).sort_index()
+        expanded = series.reindex(sorted(set(series.index) | set(years))).interpolate(
+            method="index", limit_area="inside")
+        for year in years:
+            if year in expanded.index and pd.notna(expanded.loc[year]):
+                limits[(country, year)] = max(0.0, float(expanded.loc[year]))
+    return limits
+
+
+def _apply_tyndp2024_supply_limits(
+        assets: pd.DataFrame, both: pd.DataFrame, comm: pd.DataFrame,
+        matched: dict[str, list[str]], years: list[int]) -> dict[str, str]:
+    """Convert TYNDP2024 total-capacity maxima to remaining investment headroom."""
+    limits = _load_tyndp2024_supply_limits(years)
+    capacity = pd.to_numeric(assets.set_index("asset")["capacity"], errors="coerce").fillna(0.0)
+    installed = both[["asset", "milestone_year", "initial_units"]].copy()
+    installed["milestone_year"] = pd.to_numeric(installed["milestone_year"], errors="coerce")
+    installed["initial_units"] = pd.to_numeric(
+        installed["initial_units"], errors="coerce").fillna(0.0)
+
+    def installed_mw(asset, node, stem, year):
+        rows = installed[
+            installed["asset"].eq(asset) & installed["milestone_year"].eq(year)]
+        return sum(float(capacity.get(row["asset"], 0.0)) * float(row["initial_units"])
+                   for _, row in rows.iterrows())
+
+    notes = {}
+    exceedances = []
+    for stem in TYNDP2024_SUPPLY_TECHS - {"Wind_Offshore"}:
+        hits = matched.get(stem, [])
+        if not hits:
+            continue
+        absent = []
+        applied = 0
+        for asset in hits:
+            node = asset[:-len(stem) - 1]
+            for year in years:
+                value = limits.get((stem, node, year))
+                selected = (comm["asset"] == asset) & (comm["commission_year"] == year)
+                if value is None:
+                    # The TYNDP2026 perimeter contains zones absent from Final Supply Inputs.
+                    # No source potential means no supported investment, never an unlimited build.
+                    value = 0.0
+                    absent.append((asset, year))
+                existing_mw = installed_mw(asset, node, stem, year)
+                if existing_mw > value + 1e-6:
+                    exceedances.append(
+                        f"{asset}/{year}: existing {existing_mw:,.1f} MW > ceiling {value:,.1f} MW")
+                comm.loc[selected, "investment_limit"] = max(0.0, value - existing_mw)
+                applied += int(selected.sum())
+        notes[stem] = (
+            f"TYNDP2024 Final Supply Inputs {config.TYNDP2024_PATHWAY} "
+            f"remaining headroom (total ceiling - installed MW; {applied} rows)"
+                + (f"; {len(absent)} absent node/year rows capped at zero" if absent else ""))
+    if exceedances:
+        message = (f"TOTAL CAPACITY CEILING EXCEEDED on {len(exceedances)} asset/year rows; "
+                   "Tulipa investment_limit set to zero: " + "; ".join(exceedances))
+        config.note_approximation(message)
+        print(f"  [investment] FLAG {message}")
+    return notes
+
+
+def _apply_tyndp2024_offshore_limits(
+        assets: pd.DataFrame, both: pd.DataFrame, comm: pd.DataFrame,
+        hits: list[str], years: list[int]) -> str:
+    """Apply each country ceiling once across its folded offshore profile assets."""
+    limits = _load_tyndp2024_offshore_limits(years)
+    capacity = pd.to_numeric(assets.set_index("asset")["capacity"], errors="coerce").fillna(0.0)
+    installed = both[["asset", "milestone_year", "initial_units"]].copy()
+    installed["milestone_year"] = pd.to_numeric(installed["milestone_year"], errors="coerce")
+    installed["initial_units"] = pd.to_numeric(
+        installed["initial_units"], errors="coerce").fillna(0.0)
+    countries = {asset: asset[:2] for asset in hits}
+    applied = absent = 0
+    exceedances = []
+    for country in sorted(set(countries.values())):
+        country_assets = [asset for asset in hits if countries[asset] == country]
+        weights = capacity.reindex(country_assets).fillna(0.0).clip(lower=0.0)
+        if weights.sum() <= 0:
+            weights[:] = 1.0
+        weights /= weights.sum()
+        for year in years:
+            source_ceiling = limits.get((country, year))
+            if source_ceiling is None:
+                source_ceiling = 0.0
+                absent += 1
+            rows = installed[
+                installed["asset"].isin(country_assets)
+                & installed["milestone_year"].eq(year)]
+            installed_mw = sum(
+                float(capacity.get(row["asset"], 0.0)) * float(row["initial_units"])
+                for _, row in rows.iterrows())
+            if installed_mw > source_ceiling + 1e-6:
+                exceedances.append(
+                    f"{country}/{year}: existing {installed_mw:,.1f} MW > "
+                    f"ceiling {source_ceiling:,.1f} MW")
+            headroom = max(0.0, source_ceiling - installed_mw)
+            for asset in country_assets:
+                selected = comm["asset"].eq(asset) & comm["commission_year"].eq(year)
+                comm.loc[selected, "investment_limit"] = headroom * float(weights.loc[asset])
+                applied += int(selected.sum())
+    if exceedances:
+        message = (f"OFFSHORE TOTAL CAPACITY CEILING EXCEEDED on {len(exceedances)} country/year "
+                   "rows; Tulipa investment_limit set to zero: " + "; ".join(exceedances))
+        config.note_approximation(message)
+        print(f"  [investment] FLAG {message}")
+    return (
+        f"TYNDP2024 Final Supply Inputs 1.3. {config.TYNDP2024_PATHWAY} "
+        f"country headroom (total ceiling - installed MW), distributed across profile assets "
+        f"by asset capacity ({applied} rows)"
+        + (f"; {absent} absent country/year ceilings capped at zero" if absent else ""))
+
+
+def _ensure_greenfield_gas(
+        frames: dict, year: int, commission_years: list[int], selected: set[str]) -> list[str]:
+    """Add selected ``*_new`` gas options wherever that technology's ``*_old`` fleet exists.
+
+    config.GREENFIELD_GAS_NODES remains an explicit extra-node override. Clone discipline:
+    UC/min-op/ramps = median of the year's existing same-new-stem fleet; SRMC = the year's
+    uniform new-fleet value; unit size 100 MW; initial_units = 0.
+    """
     created = []
     asset_df, mile, comm, both = (frames["asset"], frames["asset_milestone"],
                                   frames["asset_commission"], frames["asset_both"])
     flow, fmile, fcomm = frames["flow"], frames["flow_milestone"], frames["flow_commission"]
     names = set(asset_df["asset"].astype(str))
-    for node in getattr(config, "GREENFIELD_GAS_NODES", []):
-        demand = f"{node}_E_Demand_{year}"
-        if demand not in names:
-            raise ValueError(f"[investment] greenfield: demand node {demand} not in build")
-        for stem in ("Gas_CCGT_new", "Gas_OCGT_new"):
+    old_family_by_new = {"Gas_CCGT_new": "Gas_CCGT_old", "Gas_OCGT_new": "Gas_OCGT_old"}
+    explicit_nodes = set(getattr(config, "GREENFIELD_GAS_NODES", []))
+    derived_nodes = {}
+    for stem, old_prefix in old_family_by_new.items():
+        if stem not in selected:
+            continue
+        old_nodes = {
+            asset.split("_", 1)[0] for asset in names
+            if f"_{old_prefix}" in asset and not asset.endswith("_MR")
+        }
+        target_nodes = sorted(old_nodes | explicit_nodes)
+        derived_nodes[stem] = target_nodes
+        for node in target_nodes:
+            demand = f"{node}_E_Demand_{year}"
+            if demand not in names:
+                raise ValueError(f"[investment] greenfield: demand node {demand} not in build")
             new_asset = f"{node}_{stem}"
             if new_asset in names:
                 continue
@@ -84,44 +326,501 @@ def _ensure_greenfield_gas(frames: dict, year: int) -> list[str]:
                 max_ramp_down=round(float(donors["max_ramp_down"].median()), 6),
                 ramping="true", is_seasonal="false")])], ignore_index=True)
             frames["asset_both"] = both = pd.concat([both, pd.DataFrame([dict(
-                asset=new_asset, commission_year=year, milestone_year=year,
+                asset=new_asset, commission_year=y, milestone_year=y,
                 initial_units=0.0, initial_storage_units=0.0,
-                decommissionable="false")])], ignore_index=True)
+                decommissionable="false") for y in commission_years])], ignore_index=True)
             frames["asset_commission"] = comm = pd.concat([comm, pd.DataFrame([dict(
-                asset=new_asset, commission_year=year, conversion_efficiency=1.0,
+                asset=new_asset, commission_year=y, conversion_efficiency=1.0,
                 investment_cost=0.0, fixed_cost=0.0,
                 storage_charging_efficiency=1.0,
-                storage_discharging_efficiency=1.0)])], ignore_index=True)
+                storage_discharging_efficiency=1.0) for y in commission_years])], ignore_index=True)
             frames["asset_milestone"] = mile = pd.concat([mile, pd.DataFrame([dict(
-                asset=new_asset, milestone_year=year, investable="false",
-                peak_demand=0.0, storage_inflows=0.0)])], ignore_index=True)
+                asset=new_asset, milestone_year=y, investable="false",
+                peak_demand=0.0, storage_inflows=0.0) for y in commission_years])], ignore_index=True)
             frames["flow"] = flow = pd.concat([flow, pd.DataFrame([dict(
                 from_asset=new_asset, to_asset=demand, carrier="electricity",
                 is_transport="false")])], ignore_index=True)
             frames["flow_milestone"] = fmile = pd.concat([fmile, pd.DataFrame([dict(
-                from_asset=new_asset, to_asset=demand, milestone_year=year,
+                from_asset=new_asset, to_asset=demand, milestone_year=y,
                 operational_cost=float(srmc[0]), commodity_price=0.0,
-                investable="false")])], ignore_index=True)
+                investable="false") for y in commission_years])], ignore_index=True)
             frames["flow_commission"] = fcomm = pd.concat([fcomm, pd.DataFrame([dict(
-                from_asset=new_asset, to_asset=demand, commission_year=year,
+                from_asset=new_asset, to_asset=demand, commission_year=y,
                 capacity_coefficient=1.0, conversion_coefficient=1.0,
                 fixed_cost=0.0, investment_cost=0.0,
-                producer_efficiency=1.0)])], ignore_index=True)
+                producer_efficiency=1.0) for y in commission_years])], ignore_index=True)
             names.add(new_asset)
             created.append(new_asset)
     if created:
         config.note_assumption(
-            f"GREENFIELD GAS (sweep Gate A option-1): synthesised {created} with 0 initial "
-            f"units at {getattr(config, 'GREENFIELD_GAS_NODES', [])} — TYNDP NT fleet has no "
-            f"such rows this year; SRMC cloned from the year's uniform fleet value, "
+            f"GREENFIELD GAS: synthesised {created} with 0 initial units. Rule: every node "
+            f"with an old fleet receives its selected matching new technology; explicit extra "
+            f"nodes={sorted(explicit_nodes)}; candidates={derived_nodes}. TYNDP NT has no such "
+            f"new rows this year; SRMC cloned from the year's uniform new fleet value, "
             f"UC/min-op/ramps = fleet medians, 100 MW unit size. Symmetric in base + all arms.")
         print(f"  [investment] greenfield gas created: {created}")
     return created
 
 
+def _ensure_greenfield_gas_ccs(
+        frames: dict, year: int, commission_years: list[int]) -> list[str]:
+    """Add zero-initial CCGT+CCS options wherever a new CCGT candidate exists."""
+    asset_df, mile, comm, both = (frames["asset"], frames["asset_milestone"],
+                                  frames["asset_commission"], frames["asset_both"])
+    flow, fmile, fcomm = frames["flow"], frames["flow_milestone"], frames["flow_commission"]
+    names = set(asset_df["asset"].astype(str))
+    target_nodes = sorted(
+        asset[:-len("_Gas_CCGT_new")]
+        for asset in names if asset.endswith("_Gas_CCGT_new"))
+    donors = asset_df[
+        asset_df["asset"].astype(str).str.endswith("_Gas_CCGT_CCS")
+        & ~asset_df["asset"].astype(str).str.endswith("_MR")]
+    donor_flows = fmile[
+        fmile["from_asset"].astype(str).str.endswith("_Gas_CCGT_CCS")
+        & ~fmile["from_asset"].astype(str).str.endswith("_MR")]
+    if not target_nodes:
+        raise ValueError("[investment] CCGT+CCS: no Gas_CCGT_new candidate geography")
+    if donors.empty or donor_flows.empty:
+        raise ValueError(f"[investment] CCGT+CCS: no source donor fleet in {year}")
+    srmc = pd.to_numeric(donor_flows["operational_cost"], errors="coerce").dropna().round(6).unique()
+    if len(srmc) != 1:
+        raise ValueError(f"[investment] CCGT+CCS donor SRMC not uniform: {srmc}")
+
+    def median(column, default=None):
+        values = pd.to_numeric(donors[column], errors="coerce").dropna()
+        return float(values.median()) if len(values) else default
+
+    created = []
+    for node in target_nodes:
+        asset = f"{node}_Gas_CCGT_CCS"
+        demand = f"{node}_E_Demand_{year}"
+        if asset in names:
+            continue
+        if demand not in names:
+            raise ValueError(f"[investment] CCGT+CCS: demand node {demand} not in build")
+        frames["asset"] = asset_df = pd.concat([asset_df, pd.DataFrame([dict(
+            asset=asset, type="producer", capacity=100.0,
+            unit_commitment="basic", unit_commitment_integer="false",
+            min_operating_point=median("min_operating_point"),
+            max_ramp_up=median("max_ramp_up"), max_ramp_down=median("max_ramp_down"),
+            is_seasonal="false")])], ignore_index=True)
+        frames["asset_both"] = both = pd.concat([both, pd.DataFrame([dict(
+            asset=asset, commission_year=commission_year, milestone_year=commission_year,
+            initial_units=0.0, initial_storage_units=0.0, decommissionable="false")
+            for commission_year in commission_years])], ignore_index=True)
+        frames["asset_commission"] = comm = pd.concat([comm, pd.DataFrame([dict(
+            asset=asset, commission_year=commission_year, conversion_efficiency=1.0,
+            investment_cost=0.0, fixed_cost=0.0, storage_charging_efficiency=1.0,
+            storage_discharging_efficiency=1.0)
+            for commission_year in commission_years])], ignore_index=True)
+        frames["asset_milestone"] = mile = pd.concat([mile, pd.DataFrame([dict(
+            asset=asset, milestone_year=commission_year, investable="false",
+            peak_demand=0.0, storage_inflows=0.0)
+            for commission_year in commission_years])], ignore_index=True)
+        frames["flow"] = flow = pd.concat([flow, pd.DataFrame([dict(
+            from_asset=asset, to_asset=demand, carrier="electricity",
+            is_transport="false")])], ignore_index=True)
+        frames["flow_milestone"] = fmile = pd.concat([fmile, pd.DataFrame([dict(
+            from_asset=asset, to_asset=demand, milestone_year=commission_year,
+            operational_cost=float(srmc[0]), commodity_price=0.0, investable="false")
+            for commission_year in commission_years])], ignore_index=True)
+        frames["flow_commission"] = fcomm = pd.concat([fcomm, pd.DataFrame([dict(
+            from_asset=asset, to_asset=demand, commission_year=commission_year,
+            capacity_coefficient=1.0, conversion_coefficient=1.0, fixed_cost=0.0,
+            investment_cost=0.0, producer_efficiency=1.0)
+            for commission_year in commission_years])], ignore_index=True)
+        names.add(asset)
+        created.append(asset)
+    if created:
+        config.note_assumption(
+            f"GREENFIELD CCGT+CCS: added {len(created)} zero-initial 100 MW options so "
+            "Gas_CCGT_CCS has the same candidate geography as Gas_CCGT_new. CCS-specific "
+            "SRMC and operating characteristics come from the selected-year source CCS fleet.")
+        print(f"  [investment] greenfield CCGT+CCS created: {created}")
+    return created
+
+
+def _ensure_greenfield_electrolysers(
+        frames: dict, year: int, commission_years: list[int]) -> list[str]:
+    """Add a zero-initial, continuous 1 MW_H2 Electrolyser option at every eligible E node."""
+    asset_df = frames["asset"]
+    names = set(asset_df["asset"].astype(str))
+    existing = asset_df[asset_df["asset"].astype(str).str.endswith("_Electrolyser")]
+    if existing.empty:
+        raise ValueError("[investment] no existing Electrolyser assets to derive default efficiency")
+
+    comm = frames["asset_commission"]
+    existing_comm = comm[
+        comm["asset"].isin(existing["asset"])
+        & (pd.to_numeric(comm["commission_year"], errors="coerce") == year)
+    ][["asset", "conversion_efficiency"]].drop_duplicates("asset")
+    weighted = existing[["asset", "capacity"]].merge(existing_comm, on="asset", how="left")
+    weighted["capacity"] = pd.to_numeric(weighted["capacity"], errors="coerce")
+    weighted["conversion_efficiency"] = pd.to_numeric(
+        weighted["conversion_efficiency"], errors="coerce")
+    valid = weighted[(weighted["capacity"] > 0) & (weighted["conversion_efficiency"] > 0)]
+    if valid.empty:
+        raise ValueError("[investment] no valid Electrolyser capacity/efficiency donor rows")
+    default_efficiency = float(
+        valid["capacity"].sum()
+        / (valid["capacity"] / valid["conversion_efficiency"]).sum())
+
+    e_suffix = f"_E_Demand_{year}"
+    h_suffix = f"_H_Demand_{year}"
+    electricity_nodes = sorted(
+        name[:-len(e_suffix)] for name in names if name.endswith(e_suffix))
+    hydrogen_nodes = sorted(
+        name[:-len(h_suffix)] for name in names if name.endswith(h_suffix))
+    h2_by_country = {}
+    for node in hydrogen_nodes:
+        country = node[:2]
+        if node.lower() == f"{country.lower()}h2":
+            h2_by_country[country] = node
+    for node in hydrogen_nodes:
+        h2_by_country.setdefault(node[:2], node)
+
+    created = []
+    for node in electricity_nodes:
+        asset = f"{node}_Electrolyser"
+        h2_node = h2_by_country.get(node[:2])
+        if asset in names or h2_node is None:
+            continue
+        e_demand = f"{node}_E_Demand_{year}"
+        h2_demand = f"{h2_node}_H_Demand_{year}"
+        frames["asset"] = pd.concat([frames["asset"], pd.DataFrame([dict(
+            asset=asset, type="conversion", capacity=1.0,
+            capacity_storage_energy=0.0, energy_to_power_ratio=0.0,
+            storage_method_energy="", is_seasonal="false")])], ignore_index=True)
+        frames["asset_both"] = pd.concat([frames["asset_both"], pd.DataFrame([dict(
+            asset=asset, commission_year=y, milestone_year=y,
+            initial_units=0.0, initial_storage_units=0.0,
+            decommissionable="false") for y in commission_years])], ignore_index=True)
+        frames["asset_commission"] = pd.concat([frames["asset_commission"], pd.DataFrame([dict(
+            asset=asset, commission_year=y, conversion_efficiency=default_efficiency,
+            investment_cost=0.0, fixed_cost=0.0,
+            storage_charging_efficiency=1.0,
+            storage_discharging_efficiency=1.0) for y in commission_years])], ignore_index=True)
+        frames["asset_milestone"] = pd.concat([frames["asset_milestone"], pd.DataFrame([dict(
+            asset=asset, milestone_year=y, investable="false",
+            peak_demand=0.0, storage_inflows=0.0) for y in commission_years])], ignore_index=True)
+        frames["flow"] = pd.concat([frames["flow"], pd.DataFrame([
+            dict(from_asset=e_demand, to_asset=asset, carrier="electricity", is_transport="false"),
+            dict(from_asset=asset, to_asset=h2_demand, carrier="hydrogen", is_transport="false"),
+        ])], ignore_index=True)
+        frames["flow_commission"] = pd.concat([
+            frames["flow_commission"], pd.DataFrame([
+                dict(from_asset=e_demand, to_asset=asset, commission_year=y,
+                     capacity_coefficient=1.0, conversion_coefficient=1.0,
+                     fixed_cost=0.0, investment_cost=0.0, producer_efficiency=1.0)
+                for y in commission_years
+            ] + [
+                dict(from_asset=asset, to_asset=h2_demand, commission_year=y,
+                     capacity_coefficient=1.0, conversion_coefficient=1.0,
+                     fixed_cost=0.0, investment_cost=0.0,
+                     producer_efficiency=default_efficiency)
+                for y in commission_years
+            ])], ignore_index=True)
+        frames["flow_milestone"] = pd.concat([
+            frames["flow_milestone"], pd.DataFrame([
+                dict(from_asset=e_demand, to_asset=asset, milestone_year=y,
+                     operational_cost=0.0, commodity_price=0.0, investable="false")
+                for y in commission_years
+            ] + [
+                dict(from_asset=asset, to_asset=h2_demand, milestone_year=y,
+                     operational_cost=0.0, commodity_price=0.0, investable="false")
+                for y in commission_years
+            ])], ignore_index=True)
+        names.add(asset)
+        created.append(asset)
+
+    if created:
+        config.note_assumption(
+            f"GREENFIELD ELECTROLYSERS: added {len(created)} zero-initial continuous 1 MW_H2 "
+            f"investment options at electricity nodes with an H2 demand node. Missing-node "
+            f"efficiency={default_efficiency:.4f}, the {year} existing Electrolyser fleet's "
+            "capacity-weighted source efficiency; costs remain uniform per MW_e and are converted "
+            "to MW_H2 using this efficiency. Final Supply Inputs has no electrolyser capacity "
+            "trajectory, so these options are uncapped.")
+        print(f"  [investment] greenfield electrolysers created: {len(created)}")
+    return created
+
+
+def _ensure_greenfield_hydrogen_turbines(
+        frames: dict, year: int, commission_years: list[int], selected: set[str]) -> list[str]:
+    """Add zero-initial H2 CCGT/OCGT options at every eligible electricity node."""
+    stems = sorted(selected & {"Hydrogen_CCGT", "Hydrogen_OCGT"})
+    if not stems:
+        return []
+
+    asset_df = frames["asset"]
+    names = set(asset_df["asset"].astype(str))
+    e_suffix = f"_E_Demand_{year}"
+    h_suffix = f"_H_Demand_{year}"
+    electricity_nodes = sorted(name[:-len(e_suffix)] for name in names if name.endswith(e_suffix))
+    hydrogen_nodes = sorted(name[:-len(h_suffix)] for name in names if name.endswith(h_suffix))
+    h2_by_country = {}
+    for node in hydrogen_nodes:
+        country = node[:2]
+        if node.lower() == f"{country.lower()}h2":
+            h2_by_country[country] = node
+    for node in hydrogen_nodes:
+        h2_by_country.setdefault(node[:2], node)
+
+    created = []
+    for stem in stems:
+        donors = asset_df[
+            asset_df["asset"].astype(str).str.endswith(f"_{stem}")
+            & ~asset_df["asset"].astype(str).str.endswith("_MR")]
+        if donors.empty:
+            raise ValueError(f"[investment] no donor {stem} fleet for all-country synthesis")
+        donor_assets = set(donors["asset"])
+        donor_comm = frames["asset_commission"][
+            frames["asset_commission"]["asset"].isin(donor_assets)
+            & frames["asset_commission"]["commission_year"].eq(year)]
+        efficiencies = pd.to_numeric(
+            donor_comm["conversion_efficiency"], errors="coerce").dropna().unique()
+        if len(efficiencies) != 1 or efficiencies[0] <= 0:
+            raise ValueError(f"[investment] {stem} donor efficiency not uniform/positive: {efficiencies}")
+        donor_out = frames["flow_milestone"][
+            frames["flow_milestone"]["from_asset"].isin(donor_assets)]
+        operational_costs = pd.to_numeric(
+            donor_out["operational_cost"], errors="coerce").dropna().round(6).unique()
+        if len(operational_costs) != 1:
+            raise ValueError(
+                f"[investment] {stem} donor operational cost not uniform: {operational_costs}")
+
+        def median(column):
+            values = pd.to_numeric(donors[column], errors="coerce").dropna()
+            return float(values.median()) if len(values) else None
+
+        for node in electricity_nodes:
+            h2_node = h2_by_country.get(node[:2])
+            asset = f"{node}_{stem}"
+            if h2_node is None or asset in names:
+                continue
+            e_demand = f"{node}_E_Demand_{year}"
+            h2_demand = f"{h2_node}_H_Demand_{year}"
+            frames["asset"] = pd.concat([frames["asset"], pd.DataFrame([dict(
+                asset=asset, type="conversion", capacity=100.0,
+                unit_commitment="basic", unit_commitment_integer="false",
+                min_operating_point=median("min_operating_point"),
+                max_ramp_up=median("max_ramp_up"), max_ramp_down=median("max_ramp_down"),
+                is_seasonal="false")])], ignore_index=True)
+            frames["asset_both"] = pd.concat([frames["asset_both"], pd.DataFrame([dict(
+                asset=asset, commission_year=commission_year, milestone_year=commission_year,
+                initial_units=0.0, initial_storage_units=0.0, decommissionable="false")
+                for commission_year in commission_years])], ignore_index=True)
+            frames["asset_commission"] = pd.concat([
+                frames["asset_commission"], pd.DataFrame([dict(
+                    asset=asset, commission_year=commission_year,
+                    conversion_efficiency=float(efficiencies[0]), investment_cost=0.0,
+                    fixed_cost=0.0, storage_charging_efficiency=1.0,
+                    storage_discharging_efficiency=1.0)
+                    for commission_year in commission_years])], ignore_index=True)
+            frames["asset_milestone"] = pd.concat([
+                frames["asset_milestone"], pd.DataFrame([dict(
+                    asset=asset, milestone_year=commission_year, investable="false",
+                    peak_demand=0.0, storage_inflows=0.0)
+                    for commission_year in commission_years])], ignore_index=True)
+            frames["flow"] = pd.concat([frames["flow"], pd.DataFrame([
+                dict(from_asset=h2_demand, to_asset=asset, carrier="hydrogen", is_transport="false"),
+                dict(from_asset=asset, to_asset=e_demand, carrier="electricity", is_transport="false"),
+            ])], ignore_index=True)
+            frames["flow_commission"] = pd.concat([
+                frames["flow_commission"], pd.DataFrame([
+                    dict(from_asset=h2_demand, to_asset=asset, commission_year=commission_year,
+                         capacity_coefficient=1.0, conversion_coefficient=1.0, fixed_cost=0.0,
+                         investment_cost=0.0, producer_efficiency=1.0)
+                    for commission_year in commission_years] + [
+                    dict(from_asset=asset, to_asset=e_demand, commission_year=commission_year,
+                         capacity_coefficient=1.0, conversion_coefficient=1.0, fixed_cost=0.0,
+                         investment_cost=0.0, producer_efficiency=float(efficiencies[0]))
+                    for commission_year in commission_years])], ignore_index=True)
+            frames["flow_milestone"] = pd.concat([
+                frames["flow_milestone"], pd.DataFrame([
+                    dict(from_asset=h2_demand, to_asset=asset, milestone_year=commission_year,
+                         operational_cost=0.0, commodity_price=0.0, investable="false")
+                    for commission_year in commission_years] + [
+                    dict(from_asset=asset, to_asset=e_demand, milestone_year=commission_year,
+                         operational_cost=float(operational_costs[0]), commodity_price=0.0,
+                         investable="false")
+                    for commission_year in commission_years])], ignore_index=True)
+            names.add(asset)
+            created.append(asset)
+
+    if created:
+        config.note_assumption(
+            f"GREENFIELD HYDROGEN TURBINES: added {len(created)} zero-initial 100 MW options "
+            "so selected Hydrogen_CCGT and Hydrogen_OCGT are available at every electricity "
+            "node whose country has an H2 demand bus. Efficiencies, variable costs and operating "
+            f"characteristics are cloned by technology from the {year} source fleet; uncapped.")
+        print(f"  [investment] greenfield hydrogen turbines created: {len(created)}")
+    return created
+
+
+def _ensure_four_hour_batteries(
+        frames: dict, year: int, commission_years: list[int]) -> list[str]:
+    """Add a zero-initial 1 MW / 4 MWh utility battery at every electricity node."""
+    names = set(frames["asset"]["asset"].astype(str))
+    demand_suffix = f"_E_Demand_{year}"
+    demand_assets = sorted(name for name in names if name.endswith(demand_suffix))
+    flow_efficiency = float(config.BATTERY_DEFAULT_RTE) ** 0.5
+    created = []
+
+    for demand in demand_assets:
+        node = demand[:-len(demand_suffix)]
+        asset = f"{node}_{BATTERY_4H_TARGET}"
+        if asset in names:
+            continue
+        frames["asset"] = pd.concat([frames["asset"], pd.DataFrame([dict(
+            asset=asset, type="storage", capacity=1.0,
+            capacity_storage_energy=4.0, energy_to_power_ratio=4.0,
+            storage_method_energy="use_fixed_energy_to_power_ratio",
+            is_seasonal="false")])], ignore_index=True)
+        frames["asset_both"] = pd.concat([frames["asset_both"], pd.DataFrame([dict(
+            asset=asset, commission_year=y, milestone_year=y,
+            initial_units=0.0, initial_storage_units=0.0,
+            decommissionable="false") for y in commission_years])], ignore_index=True)
+        frames["asset_commission"] = pd.concat([
+            frames["asset_commission"], pd.DataFrame([dict(
+                asset=asset, commission_year=y, conversion_efficiency=1.0,
+                investment_cost=0.0, investment_cost_storage_energy=0.0,
+                fixed_cost=0.0, fixed_cost_storage_energy=0.0,
+                storage_charging_efficiency=flow_efficiency,
+                storage_discharging_efficiency=flow_efficiency)
+                for y in commission_years])], ignore_index=True)
+        frames["asset_milestone"] = pd.concat([
+            frames["asset_milestone"], pd.DataFrame([dict(
+                asset=asset, milestone_year=y, investable="false",
+                peak_demand=0.0, storage_inflows=0.0,
+                initial_storage_level=0.0)
+                for y in commission_years])], ignore_index=True)
+        frames["flow"] = pd.concat([frames["flow"], pd.DataFrame([
+            dict(from_asset=demand, to_asset=asset, carrier="electricity", is_transport="false"),
+            dict(from_asset=asset, to_asset=demand, carrier="electricity", is_transport="false"),
+        ])], ignore_index=True)
+        flow_pairs = ((demand, asset), (asset, demand))
+        frames["flow_commission"] = pd.concat([
+            frames["flow_commission"], pd.DataFrame([
+                dict(from_asset=source, to_asset=target, commission_year=y,
+                     capacity_coefficient=1.0, conversion_coefficient=1.0,
+                     fixed_cost=0.0, investment_cost=0.0, producer_efficiency=1.0)
+                for y in commission_years for source, target in flow_pairs
+            ])], ignore_index=True)
+        frames["flow_milestone"] = pd.concat([
+            frames["flow_milestone"], pd.DataFrame([
+                dict(from_asset=source, to_asset=target, milestone_year=y,
+                     operational_cost=0.0, commodity_price=0.0, investable="false")
+                for y in commission_years for source, target in flow_pairs
+            ])], ignore_index=True)
+        names.add(asset)
+        created.append(asset)
+
+    if created:
+        config.note_assumption(
+            f"UTILITY BATTERY INVESTMENT: added {len(created)} zero-initial 1 MW / 4 MWh "
+            f"{BATTERY_4H_TARGET} options at electricity nodes. TYNDP bundled CAPEX/FOM is per "
+            f"MW for a complete four-hour system; charge/discharge efficiency={flow_efficiency:.4f} "
+            f"per direction ({config.BATTERY_DEFAULT_RTE:.0%} round-trip). Existing source "
+            "Battery_Storage assets retain their heterogeneous durations and remain dispatch-only.")
+        print(f"  [investment] four-hour battery options created: {len(created)}")
+    return created
+
+
+def _ensure_smr_options(
+        frames: dict, year: int, commission_years: list[int], targets: set[str]) -> list[str]:
+    """Add zero-initial continuous 1 MW-H2 SMR options at every H2 demand node."""
+    names = set(frames["asset"]["asset"].astype(str))
+    demand_suffix = f"_H_Demand_{year}"
+    demands = sorted(name for name in names if name.endswith(demand_suffix))
+    created = []
+
+    for stem in sorted(targets & SMR_TARGETS):
+        donor_names = frames["asset"].loc[
+            frames["asset"]["asset"].astype(str).str.endswith(f"_{stem}"), "asset"]
+        if donor_names.empty:
+            import hydrogen_pipeline
+            dispatch = hydrogen_pipeline.smr_investment_dispatch(
+                year, stem == "Steam_methane_reformer_CCS")
+            producer_efficiency = dispatch["producer_efficiency"]
+            operational_cost = dispatch["operational_cost"]
+            commodity_price = dispatch["commodity_price"]
+            config.note_approximation(
+                f"{stem} has no existing {year} fleet; investment dispatch heat rate/VOM use "
+                f"nearest TYNDP source year {dispatch['source_year']}, repriced with {year} gas/CO2.")
+        else:
+            donor = donor_names.iloc[0]
+            donor_comm = frames["flow_commission"][
+                (frames["flow_commission"]["from_asset"] == donor)
+                & (pd.to_numeric(frames["flow_commission"]["commission_year"], errors="coerce") == year)
+            ].iloc[0]
+            donor_mile = frames["flow_milestone"][
+                (frames["flow_milestone"]["from_asset"] == donor)
+                & (pd.to_numeric(frames["flow_milestone"]["milestone_year"], errors="coerce") == year)
+            ].iloc[0]
+            producer_efficiency = float(donor_comm["producer_efficiency"])
+            operational_cost = float(donor_mile["operational_cost"])
+            commodity_price = float(donor_mile["commodity_price"])
+
+        for demand in demands:
+            node = demand[:-len(demand_suffix)]
+            asset = f"{node}_{stem}"
+            if asset in names:
+                continue
+            frames["asset"] = pd.concat([frames["asset"], pd.DataFrame([dict(
+                asset=asset, type="producer", capacity=1.0,
+                capacity_storage_energy=0.0, energy_to_power_ratio=0.0,
+                storage_method_energy="", is_seasonal="false")])], ignore_index=True)
+            frames["asset_both"] = pd.concat([frames["asset_both"], pd.DataFrame([dict(
+                asset=asset, commission_year=y, milestone_year=y,
+                initial_units=0.0, initial_storage_units=0.0,
+                decommissionable="false") for y in commission_years])], ignore_index=True)
+            frames["asset_commission"] = pd.concat([
+                frames["asset_commission"], pd.DataFrame([dict(
+                    asset=asset, commission_year=y, conversion_efficiency=1.0,
+                    investment_cost=0.0, fixed_cost=0.0,
+                    storage_charging_efficiency=1.0,
+                    storage_discharging_efficiency=1.0)
+                    for y in commission_years])], ignore_index=True)
+            frames["asset_milestone"] = pd.concat([
+                frames["asset_milestone"], pd.DataFrame([dict(
+                    asset=asset, milestone_year=y, investable="false",
+                    peak_demand=0.0, storage_inflows=0.0)
+                    for y in commission_years])], ignore_index=True)
+            frames["flow"] = pd.concat([frames["flow"], pd.DataFrame([dict(
+                from_asset=asset, to_asset=demand, carrier="hydrogen",
+                is_transport="false")])], ignore_index=True)
+            frames["flow_commission"] = pd.concat([
+                frames["flow_commission"], pd.DataFrame([dict(
+                    from_asset=asset, to_asset=demand, commission_year=y,
+                    capacity_coefficient=1.0, conversion_coefficient=1.0,
+                    fixed_cost=0.0, investment_cost=0.0,
+                    producer_efficiency=producer_efficiency)
+                    for y in commission_years])], ignore_index=True)
+            frames["flow_milestone"] = pd.concat([
+                frames["flow_milestone"], pd.DataFrame([dict(
+                    from_asset=asset, to_asset=demand, milestone_year=y,
+                    operational_cost=operational_cost,
+                    commodity_price=commodity_price,
+                    investable="false") for y in commission_years])], ignore_index=True)
+            names.add(asset)
+            created.append(asset)
+
+    if created:
+        config.note_assumption(
+            f"SMR INVESTMENT: added {len(created)} zero-initial continuous 1 MW_H2 options "
+            "across H2 demand nodes; each variant inherits its selected-year source fleet's "
+            "efficiency, variable O&M, gas and carbon cost assumptions.")
+        print(f"  [investment] SMR options created: {len(created)}")
+    return created
+
+
 def apply(frames: dict) -> None:
     """Enrich assembled frames in place. Gated on config.ENABLE_INVESTMENT by caller."""
-    year = config.SELECTED_YEAR
+    anchor_year = config.SELECTED_YEAR
+    commission_years = sorted(int(year) for year in
+                              pd.to_numeric(frames["asset_commission"]["commission_year"])
+                              .dropna().unique())
     targets = _targets()
     if not targets:
         config.note_assumption(
@@ -129,11 +828,33 @@ def apply(frames: dict) -> None:
             "(pure dispatch build). Edit config.INVESTABLE_TECHS to select technologies.")
         print("  [investment] INVESTABLE_TECHS empty — nothing made investable")
         return
-    costs = _load_costs(year, targets)
+    cost_years = sorted(set(commission_years) | {anchor_year})
+    producer_targets = {stem: pattern for stem, pattern in targets.items()
+                        if stem not in H2_STORAGE_TARGETS}
+    costs = _load_costs(cost_years, producer_targets) if producer_targets else {}
+    storage_costs = getattr(config, "H2_STORAGE_INVESTMENT_COSTS", {})
+    missing_storage_years = [year for year in commission_years
+                             if any(stem in targets for stem in H2_STORAGE_TARGETS)
+                             and year not in storage_costs]
+    if missing_storage_years:
+        raise ValueError(
+            "[investment] config.H2_STORAGE_INVESTMENT_COSTS has no values for "
+            f"commission years {missing_storage_years}")
 
     # greenfield synthesis only makes sense for the gas stems, and only if selected
     if any(s in targets for s in ("Gas_CCGT_new", "Gas_OCGT_new")):
-        _ensure_greenfield_gas(frames, year)
+        _ensure_greenfield_gas(frames, anchor_year, commission_years, set(targets))
+    if "Gas_CCGT_CCS" in targets:
+        _ensure_greenfield_gas_ccs(frames, anchor_year, commission_years)
+    if "Electrolyser" in targets:
+        _ensure_greenfield_electrolysers(frames, anchor_year, commission_years)
+    if set(targets) & {"Hydrogen_CCGT", "Hydrogen_OCGT"}:
+        _ensure_greenfield_hydrogen_turbines(
+            frames, anchor_year, commission_years, set(targets))
+    if BATTERY_4H_TARGET in targets:
+        _ensure_four_hour_batteries(frames, anchor_year, commission_years)
+    if set(targets) & SMR_TARGETS:
+        _ensure_smr_options(frames, anchor_year, commission_years, set(targets))
 
     asset_df = frames["asset"]
     names = asset_df["asset"].astype(str)
@@ -150,11 +871,17 @@ def apply(frames: dict) -> None:
 
     # ---- asset.csv: annuity inputs --------------------------------------------------
     for stem, hits in matched.items():
-        c = costs[stem]
         sel = asset_df["asset"].isin(hits)
-        asset_df.loc[sel, "discount_rate"] = float(c["discount_rate_real"])
-        asset_df.loc[sel, "economic_lifetime"] = int(c["economic_lifetime_y"])
-        asset_df.loc[sel, "technical_lifetime"] = int(c["technical_lifetime_y"])
+        if stem in H2_STORAGE_TARGETS:
+            asset_df.loc[sel, "discount_rate"] = float(config.H2_STORAGE_DISCOUNT_RATE)
+            asset_df.loc[sel, "economic_lifetime"] = int(config.H2_STORAGE_ECONOMIC_LIFETIME_Y)
+            asset_df.loc[sel, "technical_lifetime"] = int(config.H2_STORAGE_TECHNICAL_LIFETIME_Y)
+            asset_df.loc[sel, "storage_method_energy"] = "use_fixed_energy_to_power_ratio"
+        else:
+            c = costs[anchor_year][stem]
+            asset_df.loc[sel, "discount_rate"] = float(c["discount_rate_real"])
+            asset_df.loc[sel, "economic_lifetime"] = int(c["economic_lifetime_y"])
+            asset_df.loc[sel, "technical_lifetime"] = int(c["technical_lifetime_y"])
 
     # ---- asset-milestone.csv: investable flag ---------------------------------------
     mile = frames["asset_milestone"]
@@ -166,19 +893,57 @@ def apply(frames: dict) -> None:
     comm = frames["asset_commission"]
     cap_note = {}
     for stem, hits in matched.items():
-        c = costs[stem]
-        sel = comm["asset"].isin(hits)
-        comm.loc[sel, "investment_cost"] = float(c["value_2024_eur_real"])
-        comm.loc[sel, "fixed_cost"] = float(c["fom_2024_eur_per_mw_a"])
+        if stem in H2_STORAGE_TARGETS:
+            for year in commission_years:
+                c = storage_costs[year]
+                sel = comm["asset"].isin(hits) & (comm["commission_year"] == year)
+                comm.loc[sel, "investment_cost"] = 0.0
+                comm.loc[sel, "investment_cost_storage_energy"] = float(
+                    c["investment_cost_storage_energy"])
+                comm.loc[sel, "fixed_cost"] = float(c["fixed_cost"])
+                comm.loc[sel, "fixed_cost_storage_energy"] = 0.0
+            cap_note[stem] = "UNCAPPED"
+            continue
         limits = getattr(config, "INVESTMENT_LIMITS_MW", {}).get(stem)
+        missing_limit_years = [year for year in commission_years if limits and year not in limits]
+        if missing_limit_years:
+            raise ValueError(
+                f"[investment] config.INVESTMENT_LIMITS_MW[{stem!r}] has no values for "
+                f"commission years {missing_limit_years}")
+        factors = getattr(config, "INVESTMENT_LIMIT_NODE_FACTOR", {}).get(stem, {})
+        for year in commission_years:
+            c = costs[year][stem]
+            sel = comm["asset"].isin(hits) & (comm["commission_year"] == year)
+            if stem == "Electrolyser":
+                efficiency = pd.to_numeric(comm.loc[sel, "conversion_efficiency"], errors="coerce")
+                if efficiency.isna().any() or (efficiency <= 0).any():
+                    raise ValueError(
+                        "[investment] Electrolyser conversion_efficiency missing/<=0 for "
+                        f"commission year {year}")
+                # TYNDP costs are EUR/MW_e; Tulipa conversion capacity is MW_H2.
+                comm.loc[sel, "investment_cost"] = float(c["value_2024_eur_real"]) / efficiency
+                comm.loc[sel, "fixed_cost"] = float(c["fom_2024_eur_per_mw_a"]) / efficiency
+            else:
+                comm.loc[sel, "investment_cost"] = float(c["value_2024_eur_real"])
+                comm.loc[sel, "fixed_cost"] = float(c["fom_2024_eur_per_mw_a"])
+            if limits:
+                base_cap = float(limits[year])
+                comm.loc[sel, "investment_limit"] = comm.loc[sel, "asset"].map(
+                    lambda asset: base_cap * factors.get(asset.split("_")[0], 1.0))
         if limits:
-            base_cap = float(limits[year])
-            factors = getattr(config, "INVESTMENT_LIMIT_NODE_FACTOR", {}).get(stem, {})
-            comm.loc[sel, "investment_limit"] = comm.loc[sel, "asset"].map(
-                lambda a: base_cap * factors.get(a.split("_")[0], 1.0))
-            cap_note[stem] = f"{base_cap:.0f} MW/node (factors {factors or 'none'})"
+            cap_note[stem] = (
+                f"{ {year: float(limits[year]) for year in commission_years} } MW/node "
+                f"(factors {factors or 'none'})")
         else:
             cap_note[stem] = "UNCAPPED"
+
+    trajectory_notes = _apply_tyndp2024_supply_limits(
+        asset_df, frames["asset_both"], comm, matched, commission_years)
+    cap_note.update(trajectory_notes)
+    if matched.get("Wind_Offshore"):
+        cap_note["Wind_Offshore"] = _apply_tyndp2024_offshore_limits(
+            asset_df, frames["asset_both"], comm,
+            matched["Wind_Offshore"], commission_years)
 
     # ---- hard checks (Tulipa defaults empty lifetime to 1y = full capex/yr) ---------
     inv_assets = set(all_hits)
@@ -190,23 +955,52 @@ def apply(frames: dict) -> None:
     for col in ("economic_lifetime", "technical_lifetime"):
         if a_chk[col].isna().any() or (pd.to_numeric(a_chk[col]) <= 1).any():
             bad.append(f"{col} missing/<=1")
-    if c_chk["investment_cost"].isna().any() or (c_chk["investment_cost"] <= 0).any():
-        bad.append("investment_cost missing/<=0")
+    storage_assets = {asset for stem, hits in matched.items()
+                      if stem in H2_STORAGE_TARGETS for asset in hits}
+    producer_assets = inv_assets - storage_assets
+    producer_chk = comm[comm["asset"].isin(producer_assets)]
+    storage_chk = comm[comm["asset"].isin(storage_assets)]
+    if (not producer_chk.empty and
+            (producer_chk["investment_cost"].isna().any()
+             or (producer_chk["investment_cost"] <= 0).any())):
+        bad.append("producer investment_cost missing/<=0")
+    if (not storage_chk.empty and
+            (storage_chk["investment_cost_storage_energy"].isna().any()
+             or (storage_chk["investment_cost_storage_energy"] <= 0).any())):
+        bad.append("storage investment_cost_storage_energy missing/<=0")
+    if storage_assets:
+        storage_asset_chk = asset_df[asset_df["asset"].isin(storage_assets)]
+        if (storage_asset_chk["energy_to_power_ratio"].isna().any()
+                or (storage_asset_chk["energy_to_power_ratio"] <= 0).any()):
+            bad.append("storage energy_to_power_ratio missing/<=0")
+        if not (storage_asset_chk["storage_method_energy"]
+                == "use_fixed_energy_to_power_ratio").all():
+            bad.append("storage_method_energy is not fixed-ratio")
     if bad:
         raise ValueError(f"[investment] hard check failed on investable assets: {bad}")
 
     # ---- audit trail -----------------------------------------------------------------
     n_nodes = {stem: len(hits) for stem, hits in matched.items()}
-    lifetimes = {stem: f"{int(costs[stem]['economic_lifetime_y'])}/"
-                       f"{int(costs[stem]['technical_lifetime_y'])}y"
-                 for stem in matched}
-    any_stem = next(iter(matched))
+    lifetimes = {
+        stem: (f"{config.H2_STORAGE_ECONOMIC_LIFETIME_Y}/"
+               f"{config.H2_STORAGE_TECHNICAL_LIFETIME_Y}y"
+               if stem in H2_STORAGE_TARGETS else
+               f"{int(costs[anchor_year][stem]['economic_lifetime_y'])}/"
+               f"{int(costs[anchor_year][stem]['technical_lifetime_y'])}y")
+        for stem in matched
+    }
+    rates = {
+        stem: (config.H2_STORAGE_DISCOUNT_RATE if stem in H2_STORAGE_TARGETS
+               else float(costs[anchor_year][stem]["discount_rate_real"]))
+        for stem in matched
+    }
     config.note_assumption(
         f"INVESTMENT ON: investable = {sorted(matched)} (config.INVESTABLE_TECHS), "
-        f"counts {n_nodes} ({len(all_hits)} assets). Costs from "
-        f"{config.INVESTMENT_COSTS_CSV.name} (real 2024 EUR, signed provenance; see "
-        f"docs/cost_provenance.md — nuclear is a LOW-confidence external anchor, "
-        f"+/-40% sensitivity obligatory). r={costs[any_stem]['discount_rate_real']} real; "
+        f"counts {n_nodes} ({len(all_hits)} assets). Producer costs from "
+        f"{config.INVESTMENT_COSTS_CSV.name}; H2 storage uses a provisional energy-only CAPEX "
+        f"series by commission year {commission_years}, power FOM, fixed source MWh/MW duration, "
+        "and no separate power CAPEX (TYNDP2024 cost cells are blank), uncapped. "
+        f"Asset-level finance: rates {rates}; "
         f"econ/tech lifetimes {lifetimes}. Build caps: {cap_note}. Existing units of "
         f"investable techs now also carry fixed_cost (FOM) — constant objective offset "
         f"vs a dispatch-only build.")

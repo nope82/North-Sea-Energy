@@ -17,9 +17,17 @@ import re
 import pandas as pd
 import config, common
 
+_OTHER_RES_SERIES = {}
+
+
+def _source_signature(path):
+    stat = path.stat()
+    return str(path.resolve()), stat.st_size, stat.st_mtime_ns
+
+
 # ---------------------------------------------------------------- low-level helpers
-def _read(path, sheet):
-    return pd.read_excel(path, sheet_name=sheet, header=None)
+def _read(path, sheet, nrows=None):
+    return pd.read_excel(path, sheet_name=sheet, header=None, nrows=nrows)
 
 
 def _num(x):
@@ -223,7 +231,7 @@ _BIO_HOST_TAG = {
 }
 
 
-def extract_other_res(df, node):
+def extract_other_res(df, node, source_signature=None):
     """PEMMDB 'Other RES' sheet (Small Biomass / Geothermal / Marine / Waste): one must-run-like
     producer per node. Capacity = 'Installed capacity excl. clim.dependent bands'; the sheet's
     own hourly TOTAL output series (col C, 8760 h) becomes the availability ceiling via
@@ -257,7 +265,10 @@ def extract_other_res(df, node):
             f"Other RES {node}: {cap:.0f} MW capacity but no complete hourly series "
             f"({int(series.notna().sum())} of 8760 values) -> asset SKIPPED (no fabricated profile).")
         return []
-    return [dict(node=node, asset=f"{node}_Other_RES", tulipa_type="producer",
+    asset = f"{node}_Other_RES"
+    if source_signature is not None:
+        _OTHER_RES_SERIES[(source_signature, asset)] = series.reset_index(drop=True).copy()
+    return [dict(node=node, asset=asset, tulipa_type="producer",
                  carrier="electricity", capacity_mw=float(cap), other_res=True,
                  pemmdb_sheet="Other RES")]
 
@@ -273,8 +284,10 @@ def build_other_res_profiles(cap_df, year=None):
     for _, r in sel.iterrows():
         node, asset, cap = r["node"], r["asset"], float(r["capacity_mw"])
         path = pem_dir / f"PEMMDB_{node}_{config.SCENARIO}_{year}.xlsx"
-        df = _read(path, "Other RES")
-        series = pd.to_numeric(df.iloc[10:10 + 8760, 2], errors="coerce")
+        series = _OTHER_RES_SERIES.get((_source_signature(path), asset))
+        if series is None:
+            df = _read(path, "Other RES")
+            series = pd.to_numeric(df.iloc[10:10 + 8760, 2], errors="coerce")
         avail = (series / cap).clip(0.0, 1.0)
         if float(series.max()) > cap * 1.001:
             config.note_approximation(
@@ -350,14 +363,14 @@ def extract_other_non_res(df, node):
 
 
 def extract_battery(df, node):
-    """Battery storage. Header r7: Type | gen cap | demand cap | Storage (MWh) | units | efficiency."""
+    """Utility-scale battery storage; residential batteries remain outside the market model."""
     rows = []
     hdr = _find_header_row(df, ["net maximum capacity", "storage capacity"])
     if hdr is None:
         hdr = 7
     for r in range(hdr + 1, len(df)):
         label = df.iloc[r, 0]
-        if not isinstance(label, str) or "total" not in label.lower():
+        if not isinstance(label, str) or label.strip().lower() != "battery utility scale":
             continue
         gen = _num(df.iloc[r, 2]); sto = _num(df.iloc[r, 4]); eff = _num(df.iloc[r, 6])
         if gen is None or gen <= 0:
@@ -369,8 +382,8 @@ def extract_battery(df, node):
                          carrier="electricity", capacity_mw=gen, capacity_storage_mwh=sto or 0.0,
                          energy_to_power_ratio=e2p, roundtrip_efficiency=rte,
                          storage_charging_efficiency=flow_eff, storage_discharging_efficiency=flow_eff,
-                         is_seasonal=False, pemmdb_sheet="Battery"))
-        break  # use Battery Total row only
+                         is_seasonal=False, pemmdb_sheet="Battery Utility Scale"))
+        break
     return rows
 
 
@@ -419,6 +432,43 @@ def extract_electrolyser(df, node):
         "Tulipa asset capacity in MW_h2 via row efficiency (capacity_mw = MW_e * efficiency)."
     )
     return rows
+
+
+def collapse_electrolysers(df):
+    """Collapse all electrolyser configurations to one conversion asset per model node.
+
+    Capacity remains on Tulipa's H2-output basis. The aggregate efficiency is therefore
+    total MW_H2 / total MW_e, preserving both total electrical input and H2 output capacity.
+    """
+    if df.empty or "pemmdb_sheet" not in df.columns:
+        return df
+    is_electrolyser = df["pemmdb_sheet"].astype(str).str.startswith("Electrolyser")
+    electrolyser_rows = df[is_electrolyser]
+    if electrolyser_rows.empty:
+        return df
+
+    collapsed = []
+    for node, rows in electrolyser_rows.groupby("node", sort=False):
+        capacity_mw_e = float(pd.to_numeric(rows["capacity_mw_e"], errors="coerce").sum())
+        capacity_mw_h2 = float(pd.to_numeric(rows["capacity_mw"], errors="coerce").sum())
+        efficiency = capacity_mw_h2 / capacity_mw_e if capacity_mw_e > 0 else 1.0
+        collapsed.append(dict(
+            node=node,
+            asset=f"{node}_Electrolyser",
+            tulipa_type="conversion",
+            carrier="hydrogen",
+            capacity_mw=capacity_mw_h2,
+            capacity_mw_e=capacity_mw_e,
+            efficiency=efficiency,
+            config="Collapsed",
+            pemmdb_sheet="Electrolyser",
+        ))
+
+    config.note_assumption(
+        "Electrolyser configurations collapsed to one asset per model node: e-market, "
+        "Shared RES, Dedicated RES, Z1/Z2 and host-folded offshore capacity are summed; "
+        "efficiency = total MW_H2 / total MW_e, preserving aggregate input/output capacity.")
+    return pd.concat([df[~is_electrolyser], pd.DataFrame(collapsed)], ignore_index=True)
 
 
 def _installed_gw_rows(df, node, want, asset_tech, sheet):
@@ -792,6 +842,10 @@ SHEET_EXTRACTORS = [
     ("Other RES", extract_other_res),   # gated inside by config.ENABLE_OTHER_RES
 ]
 
+# These extractors use metadata rows only; their sheets also contain an unused 8,760-row
+# hourly tail. Restricting the parse avoids loading that tail for every model node.
+SHEET_NROWS = {"Other Non-RES": 20, "DSR": 14}
+
 
 def extract_node(path, node):
     rows = []
@@ -799,12 +853,16 @@ def extract_node(path, node):
     for sheet, fn in SHEET_EXTRACTORS:
         if sheet in xl.sheet_names:
             try:
-                rows += fn(_read(path, sheet), node)
+                df = _read(path, sheet, nrows=SHEET_NROWS.get(sheet))
+                if sheet == "Other RES":
+                    rows += fn(df, node, source_signature=_source_signature(path))
+                else:
+                    rows += fn(df, node)
             except Exception as e:
                 print(f"  [capacity] {node}/{sheet} extract error: {e}")
     if config.ENABLE_DSR and "DSR" in xl.sheet_names:
         try:
-            rows += extract_dsr(_read(path, "DSR"), node)
+            rows += extract_dsr(_read(path, "DSR", nrows=SHEET_NROWS["DSR"]), node)
         except Exception as e:
             print(f"  [capacity] {node}/DSR extract error: {e}")
     return rows
@@ -825,8 +883,10 @@ def collect_capacities(nodes=None, year=None) -> pd.DataFrame:
     all_rows += extract_offshore_electrolysers(year)
     all_rows += extract_offshore_hubs(year)        # DK offshore hubs folded radially onto DKE1/DKW1
     df = pd.DataFrame(all_rows)
+    df = collapse_electrolysers(df)
     config.note_assumption(
-        "Capacities read from per-node PEMMDB_2.X workbooks (2026); offshore wind folded "
+        "Capacities read from per-node PEMMDB_2.X workbooks (2026); batteries use only the "
+        "'Battery Utility Scale' row (residential batteries excluded); offshore wind folded "
         "radially via the onshore node 'Offshore wind Total' (Register radial default).")
     if getattr(config, "ENABLE_OTHER_RES", False) and "other_res" in df.columns:
         ores = df[df.other_res == True]

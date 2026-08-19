@@ -1,7 +1,16 @@
 data/
 output/
 DATA_2026/
+DATA_2024/
+NT+_TimeSeriesDashboard/
 tulipa_output/
 tulipa_input/
 intermediate_2026/
 tulipa_input_north_sea_2026/
+tulipa_input_north_sea_2026_*/
+tulipa_output_*/
+.venv/
+__pycache__/
+*.py[cod]
+__MACOSX/
+._*

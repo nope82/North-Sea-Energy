@@ -22,26 +22,27 @@ def _node_series(path, sheet) -> tuple[str, pd.Series] | None:
     Sheet layout (verified): r10 has Date|Hour|WS###..., data from r11. We locate the
     'Date' row, take the WS labels from it, pick the central populated WS column.
     """
-    df = pd.read_excel(path, sheet_name=sheet, header=None)
+    probe = pd.read_excel(path, sheet_name=sheet, header=None, nrows=50)
     # find the row whose col0 == 'Date'
     date_row = None
-    for r in range(min(20, len(df))):
-        if str(df.iloc[r, 0]).strip().lower() == "date":
+    for r in range(min(20, len(probe))):
+        if str(probe.iloc[r, 0]).strip().lower() == "date":
             date_row = r
             break
     if date_row is None:
         return None
-    ws_labels = df.iloc[date_row]
-    data = df.iloc[date_row + 1:].reset_index(drop=True)
-    col = common.select_weather_column(data, ws_labels)
+    ws_labels = probe.iloc[date_row]
+    sample = probe.iloc[date_row + 1:].reset_index(drop=True)
+    col = common.select_weather_column(sample, ws_labels)
     if col is None:
         return None
-    series = pd.to_numeric(data[col], errors="coerce").fillna(0.0)
+    selected = pd.read_excel(path, sheet_name=sheet, header=None, usecols=[col])
+    series = pd.to_numeric(selected.iloc[date_row + 1:, 0], errors="coerce").fillna(0.0)
     series = series.iloc[:HOURS].reset_index(drop=True)
     return sheet, series
 
 
-def _accumulate(path, acc: dict, scale=1.0):
+def _accumulate(path, acc: dict, scale=1.0, flex_by_node=None):
     """Add every in-scope node sheet's central-year series into acc[node]."""
     if not path.exists():
         print(f"  [demand] MISSING {path.name}")
@@ -55,43 +56,18 @@ def _accumulate(path, acc: dict, scale=1.0):
             continue
         node, s = res
         s = s * scale
-        if node in acc:
-            acc[node] = acc[node].add(s, fill_value=0.0)
-        else:
-            acc[node] = s
-
-
-def _accumulate_ev_flex(path, acc: dict, flex_by_node: dict):
-    """Add the reconstructed FLEXIBLE EV share back as fixed load, per node.
-
-    The EV_FIXED files carry only the fixed share; the flexible share has NO time series. For
-    each node we add (fixed series) * flex/(1-flex) — the same shape grossed up to the flexible
-    energy. Applied separately to the MARKET (street) and PROSUMER (home) files, so the
-    reconstructed flexible energy keeps the same home/street proportions as the fixed energy.
-    Nodes with no flex value, or flex>=100% (nothing to gross up from a zero fixed series), are
-    skipped and flagged.
-    """
-    if not path.exists():
-        print(f"  [demand] MISSING {path.name}")
-        return
-    xl = pd.ExcelFile(path)
-    for sheet in xl.sheet_names:
-        if not common.in_scope(sheet):
-            continue
-        res = _node_series(path, sheet)
-        if res is None:
-            continue
-        node, s = res
-        f = flex_by_node.get(node)
-        if f is None:
-            config.note_approximation(f"EV flex: no EV_flex_share for {node} -> flexible EV omitted.")
-            continue
-        if f >= 1.0:
-            config.note_approximation(
-                f"EV flex: {node} is 100% flexible -> cannot gross up from a zero fixed series; "
-                "flexible EV omitted (needs demand-response modelling).")
-            continue
-        s = s * (f / (1.0 - f))                       # flexible-share / fixed-share
+        if flex_by_node is not None:
+            flex = flex_by_node.get(node)
+            if flex is None:
+                config.note_approximation(
+                    f"EV flex: no EV_flex_share for {node} -> flexible EV omitted.")
+            elif flex >= 1.0:
+                config.note_approximation(
+                    f"EV flex: {node} is 100% flexible -> cannot gross up from a zero fixed "
+                    "series; flexible EV omitted (needs demand-response modelling).")
+            else:
+                # fixed + fixed * flex/(1-flex) = fixed/(1-flex)
+                s = s / (1.0 - flex)
         if node in acc:
             acc[node] = acc[node].add(s, fill_value=0.0)
         else:
@@ -131,15 +107,14 @@ def build_electricity_wide(year=None) -> pd.DataFrame:
     if config.ENABLE_EV_AS_LOAD:
         ev_mkt = d / f"EV_FIXED_LOAD_PROFILES_ELECTRICITY_MARKET {year}.xlsx"
         ev_pro = d / f"EV_FIXED_LOAD_PROFILES_ELECTRICITY_PROSUMER {year}.xlsx"
-        _accumulate(ev_mkt, acc)          # fixed share, street -> market node
-        _accumulate(ev_pro, acc)          # fixed share, home   -> prosumer node
+        flex_by_node = (common.load_ev_flex_share(year)
+                        if config.EV_FLEX_AS_FIXED else None)
+        _accumulate(ev_mkt, acc, flex_by_node=flex_by_node)  # fixed + optional flex, street
+        _accumulate(ev_pro, acc, flex_by_node=flex_by_node)  # fixed + optional flex, home
         config.note_approximation(
-            "EV FIXED charging folded into exogenous electricity demand (fixed share ONLY here; "
+            "EV FIXED charging folded into exogenous electricity demand (fixed share; "
             "street=MARKET file, home=PROSUMER file).")
         if config.EV_FLEX_AS_FIXED:
-            flex_by_node = common.load_ev_flex_share(year)
-            _accumulate_ev_flex(ev_mkt, acc, flex_by_node)   # + flexible share, added as fixed
-            _accumulate_ev_flex(ev_pro, acc, flex_by_node)
             config.note_approximation(config.EV_FLEX_TAG)
     # Behind-the-meter net load (ELECTRICITY_PROSUMER_BEHIND_THE_METER_FIXED_LOAD): deliberately NOT
     # read (decision 2026-07-10). It is the externally pre-optimised NET residual of BTM PV+battery

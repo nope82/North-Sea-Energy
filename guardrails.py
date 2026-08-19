@@ -101,12 +101,18 @@ def check_inputs(frames):
     res = [a for a in asset_df["asset"] if "Hydro_Reservoir" in a or "Hydro_Pondage" in a]
     bad8 = []
     for a in res:
+        initial_units = float(
+            frames["asset_both"].loc[frames["asset_both"]["asset"].eq(a), "initial_units"]
+            .fillna(0).max()
+        )
         grid_charged = len(flow[flow["to_asset"] == a]) > 0   # any incoming (charge) flow
         inflow = float(inflow_by.get(a, 0.0) or 0.0)
         if grid_charged:
             bad8.append(f"{a} grid-chargeable")
-        if inflow <= 0:
+        if initial_units > 0 and inflow <= 0:
             bad8.append(f"{a} inflow=0")
+        if initial_units <= 0 and inflow > 0:
+            bad8.append(f"{a} inflow={inflow:,.0f} MWh but initial_units=0")
     results.append(("G8", "MEDIUM", not bad8,
                     "reservoirs inflow-fed and not grid-chargeable"
                     if not bad8 else f"reservoir issues: {bad8}"))
@@ -116,11 +122,25 @@ def check_inputs(frames):
     # after a 310h solve attempt; this check costs seconds and runs pre-solve).
     bad9 = []
     if am is not None and "storage_inflows" in am.columns:
-        cap_of = dict(zip(asset_df["asset"], zip(asset_df["capacity"],
-                                                 asset_df.get("capacity_storage_energy", 0))))
+        asset_both = frames.get("asset_both")
+        initial_power_units = (asset_both.set_index("asset")["initial_units"].to_dict()
+                               if asset_both is not None and len(asset_both) else {})
+        initial_storage_units = (asset_both.set_index("asset")["initial_storage_units"].to_dict()
+                                 if asset_both is not None and len(asset_both) else {})
+        cap_of = {
+            row["asset"]: (
+                float(row["capacity"] or 0) * float(initial_power_units.get(row["asset"], 1.0)),
+                float(row.get("capacity_storage_energy", 0) or 0)
+                * float(initial_storage_units.get(row["asset"], 1.0)),
+            )
+            for _, row in asset_df.iterrows()
+        }
         init_of = dict(zip(am["asset"], am.get("initial_storage_level", [None] * len(am))))
         for _, r in am[am["storage_inflows"].fillna(0) > 0].iterrows():
             a = r["asset"]; annual = float(r["storage_inflows"])
+            if cap_of.get(a, (0.0, 0.0)) == (0.0, 0.0):
+                bad9.append(f"{a} inflow {annual:,.0f} MWh with zero available storage units")
+                continue
             prof = rp[rp["profile_name"] == f"{a}_inflow"].sort_values("timestep")["value"].to_numpy()
             if not len(prof):
                 continue
@@ -157,15 +177,96 @@ def check_inputs(frames):
                     bad10.append(f"{col} empty/<= {floor:g} on {len(miss)}: {miss[:4]}")
             if ac is not None:
                 c_inv = ac[ac["asset"].isin(inv_assets)]
-                cost_num = pd.to_numeric(c_inv["investment_cost"], errors="coerce")
-                miss = c_inv[cost_num.isna() | (cost_num <= 0)]["asset"].tolist()
+                energy_cost_assets = set(c_inv[
+                    pd.to_numeric(c_inv["investment_cost_storage_energy"], errors="coerce") > 0
+                ]["asset"])
+                power_rows = c_inv[~c_inv["asset"].isin(energy_cost_assets)]
+                power_cost = pd.to_numeric(power_rows["investment_cost"], errors="coerce")
+                miss = power_rows[power_cost.isna() | (power_cost <= 0)]["asset"].tolist()
+                energy_rows = c_inv[c_inv["asset"].isin(energy_cost_assets)]
+                energy_cost = pd.to_numeric(
+                    energy_rows["investment_cost_storage_energy"], errors="coerce")
+                miss.extend(energy_rows[energy_cost.isna() | (energy_cost <= 0)]["asset"].tolist())
                 if miss:
-                    bad10.append(f"investment_cost empty/<=0 on {len(miss)}: {miss[:4]}")
+                    bad10.append(f"applicable investment cost empty/<=0 on {len(miss)}: {miss[:4]}")
         elif getattr(config, "ENABLE_INVESTMENT", False):
             bad10.append("ENABLE_INVESTMENT=True but zero investable assets in build")
     results.append(("G10", "CRITICAL", not bad10,
                     "investable assets have complete annuity inputs (or none investable)"
                     if not bad10 else f"investment wiring broken: {bad10}"))
+
+    # G11 — an existing old fleet must not lose its future-build option. This applies to
+    # every explicitly selected *_new technology; legacy families without approved new-build
+    # costs are deliberately outside INVESTABLE_TECHS rather than assigned fabricated costs.
+    bad11 = []
+    if getattr(config, "ENABLE_INVESTMENT", False) and am is not None and ac is not None:
+        names = set(asset_df["asset"].astype(str))
+        investable_assets = set(am.loc[
+            am["investable"].astype(str).str.lower().eq("true"), "asset"])
+        positive_cost_assets = set(ac.loc[
+            pd.to_numeric(ac["investment_cost"], errors="coerce").gt(0), "asset"])
+        for new_stem in getattr(config, "INVESTABLE_TECHS", []):
+            if not new_stem.endswith("_new"):
+                continue
+            family = new_stem[:-len("_new")]
+            old_marker = f"_{family}_old"
+            old_nodes = {
+                asset.split("_", 1)[0] for asset in names
+                if old_marker in asset and not asset.endswith("_MR")
+            }
+            for node in sorted(old_nodes):
+                new_asset = f"{node}_{new_stem}"
+                if new_asset not in names:
+                    bad11.append(f"{new_asset} missing (old {family} fleet exists)")
+                elif new_asset not in investable_assets:
+                    bad11.append(f"{new_asset} not investable")
+                elif new_asset not in positive_cost_assets:
+                    bad11.append(f"{new_asset} has no positive investment cost")
+    results.append(("G11", "CRITICAL", not bad11,
+                    "every old fleet with a selected *_new family has a cost-complete "
+                    "investable new-build option"
+                    if not bad11 else f"old-to-new investment coverage broken: {bad11}"))
+
+    # G12 — selected hydrogen turbines must be investable and correctly wired in every
+    # electricity country with an H2 balance. Check every electricity node, which is stronger
+    # than one arbitrary candidate per country and prevents hidden within-country restrictions.
+    bad12 = []
+    selected_h2_turbines = (
+        set(getattr(config, "INVESTABLE_TECHS", [])) & {"Hydrogen_CCGT", "Hydrogen_OCGT"}
+        if getattr(config, "ENABLE_INVESTMENT", False) else set()
+    )
+    if selected_h2_turbines and am is not None:
+        milestone_years = sorted(pd.to_numeric(am["milestone_year"], errors="coerce").dropna().unique())
+        for year_value in milestone_years:
+            year = int(year_value)
+            e_suffix = f"_E_Demand_{year}"
+            h_suffix = f"_H_Demand_{year}"
+            electricity_nodes = sorted(
+                name[:-len(e_suffix)] for name in names if name.endswith(e_suffix))
+            h2_countries = {name[:-len(h_suffix)][:2] for name in names if name.endswith(h_suffix)}
+            investable_year = set(am.loc[
+                am["milestone_year"].eq(year)
+                & am["investable"].astype(str).str.lower().eq("true"), "asset"])
+            flow_pairs = set(zip(flow["from_asset"], flow["to_asset"]))
+            for node in electricity_nodes:
+                if node[:2] not in h2_countries:
+                    continue
+                for stem in sorted(selected_h2_turbines):
+                    asset = f"{node}_{stem}"
+                    if asset not in names:
+                        bad12.append(f"{asset} missing")
+                        continue
+                    if asset not in investable_year:
+                        bad12.append(f"{asset} not investable")
+                    if (asset, f"{node}_E_Demand_{year}") not in flow_pairs:
+                        bad12.append(f"{asset} has no electricity output flow")
+                    if not any(to_asset == asset and str(from_asset).startswith(node[:2])
+                               and str(from_asset).endswith(h_suffix)
+                               for from_asset, to_asset in flow_pairs):
+                        bad12.append(f"{asset} has no same-country H2 input flow")
+    results.append(("G12", "CRITICAL", not bad12,
+                    "selected H2 CCGT/OCGT options cover every eligible electricity node"
+                    if not bad12 else f"hydrogen turbine geography/wiring broken: {bad12[:12]}"))
     return results
 
 

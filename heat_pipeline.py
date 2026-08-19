@@ -160,23 +160,23 @@ def _series_for_label(path, sheet, ws_label):
     ws = _wb(path)[sheet]
     date_row = None
     target_idx = None
-    vals = []
-    for i, row in enumerate(ws.iter_rows(values_only=True)):
-        if date_row is None:
-            c0 = row[0]
-            if isinstance(c0, str) and c0.strip().lower() == "date":
-                date_row = i
-                target_idx = next((j for j, v in enumerate(row)
-                                   if str(v).strip() == ws_label), None)
-                if target_idx is None:
-                    return None
-            continue
-        if target_idx < len(row):
-            vals.append(row[target_idx])
-        if len(vals) >= HOURS:
+    for i, row in enumerate(ws.iter_rows(min_row=1, max_row=20, values_only=True)):
+        c0 = row[0]
+        if isinstance(c0, str) and c0.strip().lower() == "date":
+            date_row = i
+            target_idx = next((j for j, v in enumerate(row)
+                               if str(v).strip() == ws_label), None)
             break
     if date_row is None:
         return None
+    if target_idx is None:
+        return None
+    # openpyxl columns are one-based. Restricting min/max_col prevents the read-only
+    # parser from materializing every unused weather column for all 8,760 hours.
+    values = ws.iter_rows(
+        min_row=date_row + 2, max_row=date_row + 1 + HOURS,
+        min_col=target_idx + 1, max_col=target_idx + 1, values_only=True)
+    vals = [row[0] for row in values]
     s = pd.to_numeric(pd.Series(vals), errors="coerce").fillna(0.0)
     return s.iloc[:HOURS].reset_index(drop=True)
 
@@ -295,6 +295,7 @@ def build(year, e_nodes, h2_nodes):
         return f"{cand}_H_Demand_{year}" if cand else None
 
     methane_boilers = []   # (boiler_asset, methane_capacity_mw) to size Methane_Heat + wire flows
+    cop_by_node = {}
 
     # iterate the in-scope onshore zones from config (never a hardcoded list)
     onshore = [n for n in config.ONSHORE_NODES if common.in_scope(n)]
@@ -345,7 +346,9 @@ def build(year, e_nodes, h2_nodes):
             add_asset(heat_node, "consumer", capacity=0.0, peak=peak, sense="==")
 
             # --- heat pump (electricity -> heat, eff = avg COP) -----------------------------
-            cop = _cop_mean_for_label(cop_path, node, ws_label)
+            if node not in cop_by_node:
+                cop_by_node[node] = _cop_mean_for_label(cop_path, node, ws_label)
+            cop = cop_by_node[node]
             if cop is None or cop <= 0:
                 raise ValueError(f"HHP: COP not found for node {node} at {ws_label} — STOP.")
             ctx["cop"][node] = cop

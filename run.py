@@ -7,23 +7,38 @@ them to the output folder, runs a few sanity checks, and prints the audit lists.
 import config
 import orchestrator
 import guardrails
+import investment_sense_checks
+import data_validation
 
 
 def main():
     print("=" * 70)
     print("TYNDP 2026 -> Tulipa  |  scenario:", getattr(config, "TYNDP_SCENARIO", "NT"),
-          "| capacities:", config.SCENARIO, "| year:", config.SELECTED_YEAR)
+            "| capacities:", config.SCENARIO, "| year:", config.SELECTED_YEAR,
+            "| existing capacity year:", config.EXISTING_CAPACITY_YEAR,
+            "| TYNDP2024 pathway:", config.TYNDP2024_PATHWAY,
+            "| mode:", config.MODEL_MODE)
     print("Output folder:", config.OUTPUT_DIR.name)
     print("Data folder:", config.DATA_2026)
     print("=" * 70)
 
+    print("\n--- DATA INPUT CHECKS ---")
+    data_validation.check_sources()
+
     # ---- build everything -------------------------------------------------
     frames, ctx = orchestrator.assemble()
+
+    data_validation.check_transformations(frames, ctx)
+    data_validation.check_assembled(frames)
 
     # ---- input guardrails (stop the build on a CRITICAL/HIGH failure) -----
     guardrails.gate(frames)
 
     out = orchestrator.export(frames)
+
+    # ---- investment input plausibility report ----------------------------
+    if getattr(config, "ENABLE_INVESTMENT", False):
+        investment_sense_checks.write_report(frames, out, country="NL")
 
     # ---- sanity checks ----------------------------------------------------
     print("\n--- SANITY CHECKS ---")

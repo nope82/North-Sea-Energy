@@ -1,7 +1,9 @@
-# TYNDP 2026 → Tulipa pipeline — hydro + H2 fixes
+# Tulipa TYNDP 2026 pipeline
 
-Code only (no built input folders). Snapshot of `github.com/nope82/TYNDP-26-to-Tulipa`,
-branch `TYNDP2Tulipa`, at commit `cb5a58b`, taken 2026-08-04.
+Self-contained copy of the Python pipeline that converts TYNDP 2026 ENTSO-E data
+into TulipaEnergyModel v0.22 input CSVs. It supports dispatch, investment from
+the previous native TYNDP horizon, and greenfield investment snapshots. Costs
+are in real 2024 EUR and VoLL is 5000 EUR/MWh.
 
 Builds TulipaEnergyModel **v0.22.x** input CSVs from the TYNDP 2026 data bundle.
 The Julia/Tulipa solve is a separate step — this repo only writes the inputs.
@@ -52,6 +54,40 @@ for Y in 2030 2035 2040 2050; do TYNDP_YEAR=$Y python run.py; done          # ce
 for Y in 2035 2040; do for S in HEV LEV; do TYNDP_YEAR=$Y TYNDP_SCENARIO=$S python run.py; done; done
 ```
 
+## Build a greenfield investment snapshot
+
+In PowerShell, from the repository root:
+
+```powershell
+$env:TULIPA_MODEL_MODE = "greenfield_snapshot"
+$env:TYNDP_YEAR = "2040"
+& .\.venv\Scripts\python.exe run.py
+```
+
+This writes `tulipa_input_north_sea_2026_de_greenfield/`. Change
+`TYNDP_YEAR` to 2030, 2035, or 2050 as needed. The selected-year demand,
+weather, topology, and economics are retained. Existing hydro storage remains
+fixed, including its inflows and initial levels; other existing generation,
+conversion, and storage units are set to zero. To avoid affecting later
+terminal commands, clear the overrides with:
+
+```powershell
+Remove-Item Env:TULIPA_MODEL_MODE, Env:TYNDP_YEAR
+```
+
+For a previous-horizon investment snapshot, use `investment_snapshot` instead.
+The baseline mapping is 2035 <- 2030, 2040 <- 2035, and 2050 <- 2040; a 2030
+investment snapshot is greenfield.
+
+## Batch builds (bash)
+
+```bash
+export TYNDP_DATA_2026="/path/to/TYNDP 2026"
+for Y in 2035 2040 2050; do
+  TULIPA_MODEL_MODE=investment_snapshot TYNDP_YEAR=$Y python run.py
+done
+```
+
 Output folder names carry year + scenario (2040 NT has no suffix, for historical reasons).
 Guardrails G1–G10 run before export and stop the build on a CRITICAL failure.
 
@@ -61,6 +97,22 @@ floor/ceiling coupling that broke 2050:
 ```bash
 python check_storage_level_feasibility.py tulipa_input_north_sea_2026 ...
 ```
+
+## Key files
+
+| File | Role |
+|---|---|
+| run.py | entry point: orchestrator.assemble -> guardrails.gate -> export |
+| config.py | ALL switches & user parameters (see below) |
+| orchestrator.py | assembles the 13 Tulipa frames; calls investment_pipeline LAST |
+| investment_pipeline.py | candidate synthesis, costs, and investment ceilings |
+| extract_technology_costs.py | ENTSO-E cost workbook -> costs CSVs (re-runnable) |
+| costs_harmonised.csv | the model's cost interface (investable set, 2024 EUR) |
+| guardrails.py | pre-export gates G1..G12 |
+| make_res_sweep_scenarios.py | RES-value sweep scenario generator (NL VRE lever) |
+| dump_emission_factors.py | per-asset EF/efficiency dump for post-processing |
+| input-schemas2.json | active Tulipa v0.22 input contract, selected by `config.TEMPLATE_JSON` |
+| mustrun_validated_cells.csv | validated must-run cells (read from next to code) |
 
 ### RES sweep (optional)
 
@@ -74,14 +126,58 @@ python make_nlonly_scenarios.py [year]              # NL-only investable, drops 
 
 ## Key config switches
 
+## Choosing what is investable
+
+**`config.py: INVESTABLE_TECHS`** is the single decision point. The default set
+contains these 16 supported technology stems:
+
+- Storage and conversion: `H2_Storage_Daily`, `H2_Storage_Monthly`,
+  `Battery_Storage_4h`, `Electrolyser`, `Steam_methane_reformer`, and
+  `Steam_methane_reformer_CCS`.
+- Renewables and nuclear: `Wind_Onshore`, `Wind_Offshore`,
+  `Solar_Photovoltaic`, `Solar_Rooftop`, and `Nuclear`.
+- Thermal generation: `Gas_CCGT_new`, `Gas_OCGT_new`, `Gas_CCGT_CCS`,
+  `Hydrogen_CCGT`, and `Hydrogen_OCGT`.
+
+List any supported subset to narrow the investment menu. Dispatch snapshots
+ignore this menu and retain the dispatch-only behavior.
+
+How it works: assets are matched on the name suffix `_{stem}`; `_MR` must-run
+splits are never made investable. In the default radial offshore mode, dedicated
+offshore nodes are collapsed into their host onshore nodes, but the folded
+`Wind_Offshore` assets remain distinct investment candidates. Costs, lifetimes
+and the discount rate per stem come from `costs_harmonised.csv`. To add a NEW
+technology to the menu: add its workbook row to `CANDIDATES` in
+`extract_technology_costs.py`, re-run that script, then select the stem.
+
+Caveats baked into the menu (see docs/cost_provenance.md):
+- **Nuclear** — external LOW-confidence cost anchor; keep its build cap and the
+  ±40% sensitivity.
+- **Wind_Offshore** — capex excludes the export cable/station system; 30y
+  lifetime is a convention, not a workbook value; radially folded assets are
+  investable at their host onshore nodes when this stem is selected.
+- **H2 Daily/Monthly storage** is supported with fixed source duration and
+  EUR/MWh energy-capacity CAPEX. New utility batteries use a four-hour duration
+  and deliberately have no TYNDP2024 total-capacity ceiling.
+- **Electrolysers** are collapsed to one asset per model node and use onshore PEM
+  costs, 7% real WACC and 25y lifetime. Source EUR/MW_e costs are converted to
+  Tulipa's MW_H2 basis using each node asset's weighted source efficiency. A
+  zero-initial option is added at every electricity node with a country H2 bus;
+  nodes without source capacity use the snapshot fleet's aggregate efficiency.
+
+## Key config switches
+
 | Setting | Default here | Meaning |
 |---|---|---|
 | `HYDRO_INITIAL_LEVEL_RULE` | `"week1_mid"` | `"week1_max"` = pre-fix behaviour |
 | `ENABLE_HYDRO_LEVEL_BOUNDS` | `True` | emit min/max storage-level profiles |
 | `HYDRO_LEVEL_OVERRIDES` | `{("CH00","HOL"): {"MAX_RES": 1.0}}` | documented deviation: the file pins MIN=MAX=0.5, freezing the pump |
 | `H2_STORAGE_SEASONAL_AS_HOURLY` | `True` | route seasonal storage to hourly level accounting |
-| `ENABLE_INVESTMENT` / `INVESTABLE_TECHS` | `True` / gas only | G10 refuses `True` with an empty list |
+| `TULIPA_MODEL_MODE` | `investment_snapshot` | select dispatch, previous-horizon investment, or greenfield investment |
+| `INVESTABLE_TECHS` | supported 16-technology set | ignored by dispatch snapshots |
 | `ENS_PRICE_EUR_PER_MWH` | `5000` | was 1000, which sat *below* real DSR bids (HR 2999) |
+| Per-tech build caps | TYNDP2024 residual total-ceiling headroom for solar, wind, and nuclear; batteries uncapped | investment_pipeline.py |
+| Greenfield gas nodes | ["NL00"] (only acts if a gas stem is selected) | config.py: GREENFIELD_GAS_NODES |
 
 ## Known open items
 

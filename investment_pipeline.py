@@ -19,8 +19,9 @@ see investment_mechanics.md:
   hard checks below and guardrail G10;
 - units_on <= initial + invested units, so UC-flagged assets may be investable;
 - asset-commission.investment_limit caps invested MW per commission year.
-- fixed-ratio H2 storage charges investment_cost_storage_energy [CUR/MWh] on
-    capacity [MW/unit] x energy_to_power_ratio [h] x invested_units.
+- fixed-ratio H2 storage is costed from each node's charging capacity and charge duration.
+    Tulipa v0.22 has one linked storage investment variable on the asset's discharge-MW basis,
+    so the charge-side cost is translated to that variable without changing total project cost.
 """
 from __future__ import annotations
 import re
@@ -897,10 +898,35 @@ def apply(frames: dict) -> None:
             for year in commission_years:
                 c = storage_costs[year]
                 sel = comm["asset"].isin(hits) & (comm["commission_year"] == year)
-                comm.loc[sel, "investment_cost"] = 0.0
-                comm.loc[sel, "investment_cost_storage_energy"] = float(
-                    c["investment_cost_storage_energy"])
-                comm.loc[sel, "fixed_cost"] = float(c["fixed_cost"])
+                selected = comm.loc[sel, ["asset", "commission_year"]]
+                incoming = frames["flow_commission"][
+                    frames["flow_commission"]["to_asset"].isin(hits)
+                    & frames["flow_commission"]["commission_year"].eq(year)
+                ]
+                counts = incoming.groupby(["to_asset", "commission_year"]).size()
+                expected_keys = pd.MultiIndex.from_frame(
+                    selected.rename(columns={"asset": "to_asset"}))
+                if not counts.reindex(expected_keys).eq(1).all():
+                    raise ValueError(
+                        f"[investment] H2 storage needs exactly one charging flow per asset/year: "
+                        f"{list(expected_keys[counts.reindex(expected_keys).ne(1)])}")
+                coefficients = incoming.set_index(
+                    ["to_asset", "commission_year"])["capacity_coefficient"]
+                charge_coefficients = pd.Series(
+                    [float(coefficients.loc[key]) for key in expected_keys], index=selected.index)
+                asset_lookup = asset_df.set_index("asset")
+                discharge_capacity = selected["asset"].map(asset_lookup["capacity"])
+                energy_capacity = selected["asset"].map(asset_lookup["capacity_storage_energy"])
+                charge_capacity = discharge_capacity / charge_coefficients
+                charge_duration = energy_capacity / charge_capacity
+                energy_capex = float(c["energy_capex_eur_per_mwh"])
+                charge_capex_per_mw = energy_capex * charge_duration
+                comm.loc[sel, "investment_cost"] = (
+                    charge_capex_per_mw / charge_coefficients)
+                comm.loc[sel, "investment_cost_storage_energy"] = 0.0
+                comm.loc[sel, "fixed_cost"] = (
+                    charge_capex_per_mw * float(config.H2_STORAGE_FIXED_OPEX_SHARE)
+                    / charge_coefficients)
                 comm.loc[sel, "fixed_cost_storage_energy"] = 0.0
             cap_note[stem] = "UNCAPPED"
             continue
@@ -965,9 +991,18 @@ def apply(frames: dict) -> None:
              or (producer_chk["investment_cost"] <= 0).any())):
         bad.append("producer investment_cost missing/<=0")
     if (not storage_chk.empty and
-            (storage_chk["investment_cost_storage_energy"].isna().any()
-             or (storage_chk["investment_cost_storage_energy"] <= 0).any())):
-        bad.append("storage investment_cost_storage_energy missing/<=0")
+            (storage_chk["investment_cost"].isna().any()
+             or (storage_chk["investment_cost"] <= 0).any())):
+        bad.append("fixed-ratio storage investment_cost missing/<=0")
+    if (not storage_chk.empty
+            and (storage_chk["investment_cost_storage_energy"] != 0).any()):
+        bad.append("fixed-ratio storage investment_cost_storage_energy must be zero")
+    if not storage_chk.empty:
+        expected_fom = (pd.to_numeric(storage_chk["investment_cost"], errors="coerce")
+                        * float(config.H2_STORAGE_FIXED_OPEX_SHARE))
+        actual_fom = pd.to_numeric(storage_chk["fixed_cost"], errors="coerce")
+        if actual_fom.isna().any() or not actual_fom.round(8).equals(expected_fom.round(8)):
+            bad.append("fixed-ratio storage FOM does not match configured CAPEX share")
     if storage_assets:
         storage_asset_chk = asset_df[asset_df["asset"].isin(storage_assets)]
         if (storage_asset_chk["energy_to_power_ratio"].isna().any()
@@ -998,8 +1033,10 @@ def apply(frames: dict) -> None:
         f"INVESTMENT ON: investable = {sorted(matched)} (config.INVESTABLE_TECHS), "
         f"counts {n_nodes} ({len(all_hits)} assets). Producer costs from "
         f"{config.INVESTMENT_COSTS_CSV.name}; H2 storage uses a provisional energy-only CAPEX "
-        f"series by commission year {commission_years}, power FOM, fixed source MWh/MW duration, "
-        "and no separate power CAPEX (TYNDP2024 cost cells are blank), uncapped. "
+        f"series by commission year {commission_years}, {config.H2_STORAGE_FIXED_OPEX_SHARE:.0%} "
+        "FOM, and node-specific source MWh/MW-charge duration, translated onto Tulipa's single "
+        "fixed-ratio storage investment variable; no separate power CAPEX, uncapped "
+        "(TYNDP2024 cost cells are blank). "
         f"Asset-level finance: rates {rates}; "
         f"econ/tech lifetimes {lifetimes}. Build caps: {cap_note}. Existing units of "
         f"investable techs now also carry fixed_cost (FOM) — constant objective offset "

@@ -303,8 +303,8 @@ INVESTABLE_TECHS: list = ["H2_Storage_Daily", "H2_Storage_Monthly", "Electrolyse
 # both use 25-year lifetimes. No separate CCS FOM is available, so SMR FOM is reused. CCS is
 # LOW confidence because ETM's cost uplift represents 66.9% capture while TYNDP dispatch
 # retains 90% capture.
-# H2 Daily/Monthly storage is supported with explicit investment_cost_storage_energy
-# (EUR/MWh) and fixed source duration wiring below.
+# H2 Daily/Monthly storage derives CAPEX and FOM per MW of source charging capacity, then
+# translates them onto Tulipa's single fixed-ratio storage investment variable.
 
 # Optional per-tech build caps: stem -> {year: MW per node per snapshot}, with
 # per-node multipliers. Stems without an entry are UNCAPPED (watch sweep check V6).
@@ -321,18 +321,20 @@ INVESTMENT_LIMIT_NODE_FACTOR = {}
 # The workbook has no H2-storage, SMR, gas, CCS or hydrogen-turbine potentials.
 ENABLE_TYNDP2024_SUPPLY_LIMITS = True
 
-# H2 storage uses one assumed energy-CAPEX series (EUR/MWh) and power FOM series
-# (EUR/MW/year); there is no separate power CAPEX. TYNDP2024's "Additional techno-economic
+# H2 storage uses one assumed energy-CAPEX series (EUR/MWh) and FOM as a share of CAPEX.
+# Costs are calculated from each node's source charge power and energy capacity; there is no
+# separate power CAPEX. TYNDP2024's "Additional techno-economic
 # parameters" leaves hydrogen-storage CAPEX/OPEX/FOM blank and supplies only a 40-year
 # assumed lifetime. The same provisional series is applied to Daily and Monthly because
 # the TYNDP2026 H2 STORAGES workbook identifies flexibility, not physical storage technology.
 H2_STORAGE_INVESTMENT_COSTS = {
-    2030: {"investment_cost_storage_energy": 2000.0, "fixed_cost": 40.0},
-    2035: {"investment_cost_storage_energy": 1750.0, "fixed_cost": 35.0},
-    2040: {"investment_cost_storage_energy": 1500.0, "fixed_cost": 30.0},
-    2045: {"investment_cost_storage_energy": 1350.0, "fixed_cost": 27.0},
-    2050: {"investment_cost_storage_energy": 1200.0, "fixed_cost": 24.0},
+    2030: {"energy_capex_eur_per_mwh": 2000.0},
+    2035: {"energy_capex_eur_per_mwh": 1750.0},
+    2040: {"energy_capex_eur_per_mwh": 1500.0},
+    2045: {"energy_capex_eur_per_mwh": 1350.0},
+    2050: {"energy_capex_eur_per_mwh": 1200.0},
 }
+H2_STORAGE_FIXED_OPEX_SHARE = 0.02
 # TYNDP 2024 classifies hydrogen storage in ETM as a new/immature technology and uses
 # 7% WACC: https://tyndp2024.energytransitionmodel.com/scenario/costs/wacc/weighted-average-cost-of-capital-wacc
 # The source cost table does not provide lifetimes; 40 years economic and technical life

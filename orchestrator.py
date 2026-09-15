@@ -37,6 +37,25 @@ def _with_previous_baseline(current, previous, baseline_year):
     return combined
 
 
+def _use_target_year_hydro(combined, target, target_year, baseline_year):
+    """Use target-year hydro capacities while retaining the previous-year non-hydro baseline."""
+    if "hydro" not in combined.columns or "hydro" not in target.columns:
+        return combined
+    target_hydro = target[target["hydro"].notna()].copy()
+    if target_hydro.empty:
+        return combined
+    target_hydro["_baseline_zero"] = False
+    combined = pd.concat(
+        [combined[combined["hydro"].isna()], target_hydro], ignore_index=True
+    )
+    config.note_assumption(
+        f"Investment snapshot capacity exception: non-hydro assets use the {baseline_year} "
+        f"brownfield baseline; {len(target_hydro)} hydro assets use {target_year} capacities "
+        "and remain fixed/non-investable."
+    )
+    return combined
+
+
 def _timed(timings, label, fn, *args, **kwargs):
     """Run one assembly stage and report/store elapsed wall-clock time."""
     start = perf_counter()
@@ -156,6 +175,7 @@ def assemble():
             timings, "previous-horizon capacities", capmod.collect_capacities,
             None, capacity_year)
         cap = _with_previous_baseline(current_cap, previous_cap, capacity_year)
+        cap = _use_target_year_hydro(cap, current_cap, YEAR, capacity_year)
     else:
         cap = current_cap
     # Drop VRE assets with NO PECD profile in ANY horizon (else Tulipa runs them at 100% = phantom

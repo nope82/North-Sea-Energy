@@ -448,12 +448,14 @@ def assemble():
     flow_rows, fboth_rows, fcomm_rows, fmile_rows = [], [], [], []
 
     def add_flow(frm, to, carrier, is_transport, capacity, op=0.0, commodity=0.0,
-                 prod_eff=1.0, conv=1.0, iexp=None, iimp=None):
+                 prod_eff=1.0, conv=1.0, capacity_coefficient=1.0,
+                 iexp=None, iimp=None):
         flow_rows.append(dict(from_asset=frm, to_asset=to, carrier=carrier,
                               is_transport=_b(is_transport),
                               capacity=(float(capacity) if capacity is not None else pd.NA)))
         fcomm_rows.append(dict(from_asset=frm, to_asset=to, commission_year=YEAR,
-                               capacity_coefficient=1.0, conversion_coefficient=float(conv),
+                               capacity_coefficient=float(capacity_coefficient),
+                               conversion_coefficient=float(conv),
                                producer_efficiency=float(prod_eff), investment_cost=0.0, fixed_cost=0.0))
         fmile_rows.append(dict(from_asset=frm, to_asset=to, milestone_year=YEAR,
                                operational_cost=float(op), commodity_price=float(commodity),
@@ -482,7 +484,8 @@ def assemble():
         # #2 non-transport flows carry NO capacity (the asset's own capacity governs); blank it so it
         # can never over-constrain. Transport flows keep their NTC capacity (set in the xb/ENS blocks).
         add_flow(frm, to, r["carrier"], False, None, op=op, commodity=0.0,
-                 prod_eff=prod_eff, conv=float(r.get("conversion_coefficient", 1.0)))
+                 prod_eff=prod_eff, conv=float(r.get("conversion_coefficient", 1.0)),
+                 capacity_coefficient=float(r.get("capacity_coefficient", 1.0)))
 
     # ENS: a transport flow from the single 'ens' producer to EVERY demand node
     # (electricity + hydrogen), priced at VoLL. Guarantees feasibility; 2024 design.

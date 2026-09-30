@@ -372,7 +372,8 @@ def assemble():
                                energy_to_power_ratio=e2p,
                                investment_method="none",
                                storage_method_energy="",
-                               is_seasonal=_b(is_storage and r.get("is_seasonal") is True),
+                               use_inter_period_constraints=_b(
+                                   is_storage and r.get("is_seasonal") is True),
                                **uc_fields, **mr_fields))
         both_rows.append(dict(asset=a, commission_year=YEAR, milestone_year=YEAR,
                               initial_units=n_units,
@@ -420,7 +421,7 @@ def assemble():
         asset_rows.append(dict(asset=a, type="consumer", capacity=0.0,
                                capacity_storage_energy=0.0, energy_to_power_ratio=0.0,
                                investment_method="none", storage_method_energy="",
-                               is_seasonal=_b(False)))
+                               use_inter_period_constraints=_b(False)))
         both_rows.append(dict(asset=a, commission_year=YEAR, milestone_year=YEAR,
                               initial_units=1.0, initial_storage_units=0.0,
                               decommissionable=_b(False)))
@@ -437,7 +438,7 @@ def assemble():
         asset_rows.append(dict(asset=a, type="consumer", capacity=0.0,
                                capacity_storage_energy=0.0, energy_to_power_ratio=0.0,
                                investment_method="none", storage_method_energy="",
-                               is_seasonal=_b(False)))
+                               use_inter_period_constraints=_b(False)))
         both_rows.append(dict(asset=a, commission_year=YEAR, milestone_year=YEAR,
                               initial_units=1.0, initial_storage_units=0.0,
                               decommissionable=_b(False)))
@@ -456,7 +457,7 @@ def assemble():
         asset_rows.append(dict(asset="ens", type="producer", capacity=config.ENS_CAPACITY_MW,
                                capacity_storage_energy=0.0, energy_to_power_ratio=0.0,
                                investment_method="none", storage_method_energy="",
-                               is_seasonal=_b(False)))
+                               use_inter_period_constraints=_b(False)))
         both_rows.append(dict(asset="ens", commission_year=YEAR, milestone_year=YEAR,
                               initial_units=1.0, initial_storage_units=0.0,
                               decommissionable=_b(False)))

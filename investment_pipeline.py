@@ -18,7 +18,7 @@ see investment_mechanics.md:
 - EMPTY lifetime fields silently default to 1 year (= full capex per year) — hence the
   hard checks below and guardrail G10;
 - units_on <= initial + invested units, so UC-flagged assets may be investable;
-- asset-commission.investment_limit caps invested MW per commission year.
+- asset-commission.investment_max_limit caps invested MW per commission year.
 - fixed-ratio H2 storage charges investment_cost_storage_energy [CUR/MWh] on
     capacity [MW/unit] x energy_to_power_ratio [h] x invested_units.
 """
@@ -27,6 +27,7 @@ import re
 
 import pandas as pd
 
+import common
 import config
 
 H2_STORAGE_TARGETS = {"H2_Storage_Daily", "H2_Storage_Monthly"}
@@ -212,7 +213,7 @@ def _apply_tyndp2024_supply_limits(
                 if existing_mw > value + 1e-6:
                     exceedances.append(
                         f"{asset}/{year}: existing {existing_mw:,.1f} MW > ceiling {value:,.1f} MW")
-                comm.loc[selected, "investment_limit"] = max(0.0, value - existing_mw)
+                comm.loc[selected, "investment_max_limit"] = max(0.0, value - existing_mw)
                 applied += int(selected.sum())
         notes[stem] = (
             f"TYNDP2024 Final Supply Inputs {config.TYNDP2024_PATHWAY} "
@@ -220,7 +221,7 @@ def _apply_tyndp2024_supply_limits(
                 + (f"; {len(absent)} absent node/year rows capped at zero" if absent else ""))
     if exceedances:
         message = (f"TOTAL CAPACITY CEILING EXCEEDED on {len(exceedances)} asset/year rows; "
-                   "Tulipa investment_limit set to zero: " + "; ".join(exceedances))
+                   "Tulipa investment_max_limit set to zero: " + "; ".join(exceedances))
         config.note_approximation(message)
         print(f"  [investment] FLAG {message}")
     return notes
@@ -263,11 +264,11 @@ def _apply_tyndp2024_offshore_limits(
             headroom = max(0.0, source_ceiling - installed_mw)
             for asset in country_assets:
                 selected = comm["asset"].eq(asset) & comm["commission_year"].eq(year)
-                comm.loc[selected, "investment_limit"] = headroom * float(weights.loc[asset])
+                comm.loc[selected, "investment_max_limit"] = headroom * float(weights.loc[asset])
                 applied += int(selected.sum())
     if exceedances:
         message = (f"OFFSHORE TOTAL CAPACITY CEILING EXCEEDED on {len(exceedances)} country/year "
-                   "rows; Tulipa investment_limit set to zero: " + "; ".join(exceedances))
+                   "rows; Tulipa investment_max_limit set to zero: " + "; ".join(exceedances))
         config.note_approximation(message)
         print(f"  [investment] FLAG {message}")
     return (
@@ -324,7 +325,7 @@ def _ensure_greenfield_gas(
                 min_operating_point=round(float(donors["min_operating_point"].median()), 6),
                 max_ramp_up=round(float(donors["max_ramp_up"].median()), 6),
                 max_ramp_down=round(float(donors["max_ramp_down"].median()), 6),
-                ramping="true", is_seasonal="false")])], ignore_index=True)
+                ramping="true", use_inter_period_constraints="false")])], ignore_index=True)
             frames["asset_both"] = both = pd.concat([both, pd.DataFrame([dict(
                 asset=new_asset, commission_year=y, milestone_year=y,
                 initial_units=0.0, initial_storage_units=0.0,
@@ -362,6 +363,33 @@ def _ensure_greenfield_gas(
     return created
 
 
+def _ccs_srmc_from_common_data(year: int) -> float:
+    """EU-wide fallback SRMC for Gas/CCGT+CCS from PEMMDB_CommonData (no donor fleet needed).
+
+    Mirrors techno_pipeline.build_cost_table's formula for the FUEL_PRICE_LABEL branch:
+    srmc = var O&M + fuel_price/eff + (emission_factor/eff) x CO2_price. CommonData is one
+    global reference workbook (not per-node), so this value is identical everywhere.
+    """
+    cd = common.load_common_data()
+    norm = lambda f, t: (str(f).strip().lower(), str(t).strip().lower())
+    matches = [(k, v) for k, v in cd.items() if norm(*k)[0] == "gas" and "ccs" in norm(*k)[1]]
+    if len(matches) != 1:
+        raise ValueError(
+            f"[investment] CCGT+CCS: expected exactly one Gas/*CCS* row in "
+            f"PEMMDB_CommonData, found {[k for k, _ in matches]}")
+    (_, info), = matches
+    eff = info.get("efficiency") or 1.0
+    vom = info.get("vom") or 0.0
+    emis = info.get("co2_factor") or 0.0
+    prices = common.load_fuel_and_co2_prices(year)
+    fuel_price = prices["fuel_price_eur_per_gj"].get("Gas")
+    if fuel_price is None:
+        raise ValueError(f"[investment] CCGT+CCS: no 'Gas' fuel price for {year}")
+    co2_price = prices["co2_price_eur_per_t"]
+    input_gj = config.GJ_PER_MWH / eff
+    return round(vom + fuel_price * input_gj + (emis / 1000.0) * input_gj * co2_price, 6)
+
+
 def _ensure_greenfield_gas_ccs(
         frames: dict, year: int, commission_years: list[int]) -> list[str]:
     """Add zero-initial CCGT+CCS options wherever a new CCGT candidate exists."""
@@ -380,15 +408,37 @@ def _ensure_greenfield_gas_ccs(
         & ~fmile["from_asset"].astype(str).str.endswith("_MR")]
     if not target_nodes:
         raise ValueError("[investment] CCGT+CCS: no Gas_CCGT_new candidate geography")
-    if donors.empty or donor_flows.empty:
-        raise ValueError(f"[investment] CCGT+CCS: no source donor fleet in {year}")
-    srmc = pd.to_numeric(donor_flows["operational_cost"], errors="coerce").dropna().round(6).unique()
-    if len(srmc) != 1:
-        raise ValueError(f"[investment] CCGT+CCS donor SRMC not uniform: {srmc}")
+    has_donors = not (donors.empty or donor_flows.empty)
+    if has_donors:
+        srmc_vals = pd.to_numeric(
+            donor_flows["operational_cost"], errors="coerce").dropna().round(6).unique()
+        if len(srmc_vals) != 1:
+            raise ValueError(f"[investment] CCGT+CCS donor SRMC not uniform: {srmc_vals}")
+        srmc_value = float(srmc_vals[0])
+    else:
+        # No node in this build has an existing CCGT+CCS fleet to clone from (e.g. a reduced
+        # node selection) -> derive SRMC from the EU-wide CommonData technology definition.
+        srmc_value = _ccs_srmc_from_common_data(year)
+        config.note_approximation(
+            "GREENFIELD CCGT+CCS: no existing Gas_CCGT_CCS fleet in this build; SRMC derived "
+            "from PEMMDB_CommonData's Gas/CCS technology row + the year's fuel/CO2 prices "
+            "instead of cloned from a donor fleet.")
 
     def median(column, default=None):
         values = pd.to_numeric(donors[column], errors="coerce").dropna()
         return float(values.median()) if len(values) else default
+
+    def node_ccgt_median(node, column):
+        # Fallback for min_operating_point/ramps when no CCS donor exists anywhere: reuse the
+        # SAME node's own non-CCS CCGT fleet (CCS is a retrofit sharing turbine dynamics).
+        pool = asset_df[
+            asset_df["asset"].astype(str).str.match(rf"^{re.escape(node)}_Gas_CCGT_(new|old)$")]
+        values = pd.to_numeric(pool[column], errors="coerce").dropna()
+        if not len(values):
+            raise ValueError(
+                f"[investment] CCGT+CCS: no donor fleet and no {node} CCGT fleet to derive "
+                f"'{column}' from")
+        return float(values.median())
 
     created = []
     for node in target_nodes:
@@ -398,12 +448,20 @@ def _ensure_greenfield_gas_ccs(
             continue
         if demand not in names:
             raise ValueError(f"[investment] CCGT+CCS: demand node {demand} not in build")
+        if has_donors:
+            min_op = median("min_operating_point")
+            ramp_up = median("max_ramp_up")
+            ramp_down = median("max_ramp_down")
+        else:
+            min_op = node_ccgt_median(node, "min_operating_point")
+            ramp_up = node_ccgt_median(node, "max_ramp_up")
+            ramp_down = node_ccgt_median(node, "max_ramp_down")
         frames["asset"] = asset_df = pd.concat([asset_df, pd.DataFrame([dict(
             asset=asset, type="producer", capacity=100.0,
             unit_commitment="basic", unit_commitment_integer="false",
-            min_operating_point=median("min_operating_point"),
-            max_ramp_up=median("max_ramp_up"), max_ramp_down=median("max_ramp_down"),
-            is_seasonal="false")])], ignore_index=True)
+            min_operating_point=min_op,
+            max_ramp_up=ramp_up, max_ramp_down=ramp_down,
+            use_inter_period_constraints="false")])], ignore_index=True)
         frames["asset_both"] = both = pd.concat([both, pd.DataFrame([dict(
             asset=asset, commission_year=commission_year, milestone_year=commission_year,
             initial_units=0.0, initial_storage_units=0.0, decommissionable="false")
@@ -422,7 +480,7 @@ def _ensure_greenfield_gas_ccs(
             is_transport="false")])], ignore_index=True)
         frames["flow_milestone"] = fmile = pd.concat([fmile, pd.DataFrame([dict(
             from_asset=asset, to_asset=demand, milestone_year=commission_year,
-            operational_cost=float(srmc[0]), commodity_price=0.0, investable="false")
+            operational_cost=srmc_value, commodity_price=0.0, investable="false")
             for commission_year in commission_years])], ignore_index=True)
         frames["flow_commission"] = fcomm = pd.concat([fcomm, pd.DataFrame([dict(
             from_asset=asset, to_asset=demand, commission_year=commission_year,
@@ -490,7 +548,7 @@ def _ensure_greenfield_electrolysers(
         frames["asset"] = pd.concat([frames["asset"], pd.DataFrame([dict(
             asset=asset, type="conversion", capacity=1.0,
             capacity_storage_energy=0.0, energy_to_power_ratio=0.0,
-            storage_method_energy="", is_seasonal="false")])], ignore_index=True)
+            storage_method_energy="", use_inter_period_constraints="false")])], ignore_index=True)
         frames["asset_both"] = pd.concat([frames["asset_both"], pd.DataFrame([dict(
             asset=asset, commission_year=y, milestone_year=y,
             initial_units=0.0, initial_storage_units=0.0,
@@ -605,7 +663,7 @@ def _ensure_greenfield_hydrogen_turbines(
                 unit_commitment="basic", unit_commitment_integer="false",
                 min_operating_point=median("min_operating_point"),
                 max_ramp_up=median("max_ramp_up"), max_ramp_down=median("max_ramp_down"),
-                is_seasonal="false")])], ignore_index=True)
+                use_inter_period_constraints="false")])], ignore_index=True)
             frames["asset_both"] = pd.concat([frames["asset_both"], pd.DataFrame([dict(
                 asset=asset, commission_year=commission_year, milestone_year=commission_year,
                 initial_units=0.0, initial_storage_units=0.0, decommissionable="false")
@@ -676,7 +734,7 @@ def _ensure_four_hour_batteries(
             asset=asset, type="storage", capacity=1.0,
             capacity_storage_energy=4.0, energy_to_power_ratio=4.0,
             storage_method_energy="use_fixed_energy_to_power_ratio",
-            is_seasonal="false")])], ignore_index=True)
+            use_inter_period_constraints="false")])], ignore_index=True)
         frames["asset_both"] = pd.concat([frames["asset_both"], pd.DataFrame([dict(
             asset=asset, commission_year=y, milestone_year=y,
             initial_units=0.0, initial_storage_units=0.0,
@@ -770,7 +828,7 @@ def _ensure_smr_options(
             frames["asset"] = pd.concat([frames["asset"], pd.DataFrame([dict(
                 asset=asset, type="producer", capacity=1.0,
                 capacity_storage_energy=0.0, energy_to_power_ratio=0.0,
-                storage_method_energy="", is_seasonal="false")])], ignore_index=True)
+                storage_method_energy="", use_inter_period_constraints="false")])], ignore_index=True)
             frames["asset_both"] = pd.concat([frames["asset_both"], pd.DataFrame([dict(
                 asset=asset, commission_year=y, milestone_year=y,
                 initial_units=0.0, initial_storage_units=0.0,
@@ -928,7 +986,7 @@ def apply(frames: dict) -> None:
                 comm.loc[sel, "fixed_cost"] = float(c["fom_2024_eur_per_mw_a"])
             if limits:
                 base_cap = float(limits[year])
-                comm.loc[sel, "investment_limit"] = comm.loc[sel, "asset"].map(
+                comm.loc[sel, "investment_max_limit"] = comm.loc[sel, "asset"].map(
                     lambda asset: base_cap * factors.get(asset.split("_")[0], 1.0))
         if limits:
             cap_note[stem] = (

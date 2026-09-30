@@ -1,6 +1,6 @@
 # Data Preparation Locations
 
-This is a source map for the Tulipa input CSVs produced by `run.py`. The active contract is [`input-schemas2.json`](input-schemas2.json), selected through `config.TEMPLATE_JSON`. [`orchestrator.py`](orchestrator.py) assembles the frames, applies optional sector/investment additions, materializes schema defaults, aligns each frame to the contract, and writes the CSVs.
+This is a source map for the Tulipa input CSVs produced by `run.py`. The active contract is [`input-schemas-0.23.2.json`](input-schemas-0.23.2.json), selected through `config.TEMPLATE_JSON`. [`orchestrator.py`](orchestrator.py) assembles the frames, applies optional sector/investment additions, materializes schema defaults, aligns each frame to the contract, and writes the CSVs.
 
 ## How to Trace a Column
 
@@ -40,7 +40,7 @@ The output filenames are registered in `orchestrator.FILENAME`. Columns listed b
 | `capacity` | Final power/output capacity from internal `capacity_mw`; assigned by `orchestrator.py`. Supply values originate primarily in `capacity_pipeline.py` and `hydrogen_pipeline.py`; heat/synfuel/investment assets set it in their own builders. Thermal unit-commitment mode changes this to per-unit capacity; SMR uses 1 MW-H2 units. |
 | `capacity_storage_energy` | `capacity_storage_mwh` mapped by `orchestrator.py`. Source: [`capacity_pipeline.py`](capacity_pipeline.py) (battery and hydro) and [`hydrogen_pipeline.py`](hydrogen_pipeline.py) (H2 storage). Non-storage asset builders assign zero. |
 | `energy_to_power_ratio` | Internal `energy_to_power_ratio` mapped by `orchestrator.py`; calculated in `capacity_pipeline.py` and `hydrogen_pipeline.py`. Non-storage asset builders assign zero. |
-| `is_seasonal` | Derived in `orchestrator.py` from storage flag `is_seasonal`; H2 storage seasonality is decided in `hydrogen_pipeline.py`. Heat/synfuel assets set false. |
+| `use_inter_period_constraints` | Assigned by `orchestrator.py` from the internal storage flag `is_seasonal`; H2 storage seasonality is decided in `hydrogen_pipeline.py`. Heat/synfuel assets set false. |
 | `min_operating_point`, `max_ramp_up`, `max_ramp_down`, `ramping`, `unit_commitment`, `unit_commitment_integer` | Optional thermal UC mapping in `orchestrator.py`, sourced from thermal rows in `capacity_pipeline.py` and gated by `config.ENABLE_UNIT_COMMITMENT`. Must-run assets also set `min_operating_point` in `orchestrator.py` from the must-run split in `capacity_pipeline.py`. Otherwise schema defaults apply. |
 | `consumer_balance_sense` | Explicitly set for heat and synthetic-fuel consumers in [`heat_pipeline.py`](heat_pipeline.py) and [`synfuel_pipeline.py`](synfuel_pipeline.py); ordinary demand consumers leave it to the schema default (`==`). |
 | `storage_method_energy`, `discount_rate`, `economic_lifetime`, `investment_integer`, `investment_integer_storage_energy`, `technical_lifetime`, `use_binary_storage_method`, `vintage_method` | Not sourced from TYNDP by the base asset builder; values come from schema defaults unless modified by investment logic/configuration. `storage_method_energy` is blanked by the base builder and normalized to its schema default. |
@@ -56,7 +56,8 @@ The output filenames are registered in `orchestrator.FILENAME`. Columns listed b
 | Column(s) | Creation / source |
 |---|---|
 | `asset`, `commission_year`, `conversion_efficiency`, `investment_cost`, `fixed_cost`, `storage_charging_efficiency`, `storage_discharging_efficiency` | Base rows in `orchestrator.py`, using cost data from `techno_pipeline.py` for conversion efficiency and `_stor_eff()` for storage efficiencies. Heat/synfuel builders create sector rows. `investment_pipeline.py` sets investment/fixed costs for candidates. |
-| `fixed_cost_storage_energy`, `investment_cost_storage_energy`, `investment_limit`, `investment_limit_storage_energy` | Investment candidates and limits in `investment_pipeline.py`; otherwise schema defaults (zero/null). |
+| `fixed_cost_storage_energy`, `investment_cost_storage_energy`, `investment_max_limit`, `investment_max_limit_storage_energy` | Investment candidates and limits in `investment_pipeline.py`; otherwise schema defaults (zero/null). |
+| `investment_min_limit`, `investment_min_limit_storage_energy` | No source values currently assigned; active schema defaults both to `0.0`. |
 | `storage_loss_from_stored_energy` | No active source assignment found; schema default. |
 
 ### `asset-milestone.csv` (`asset_milestone`)
@@ -99,7 +100,7 @@ The output filenames are registered in `orchestrator.FILENAME`. Columns listed b
 | Column(s) | Creation / source |
 |---|---|
 | `from_asset`, `to_asset`, `commission_year`, `capacity_coefficient`, `conversion_coefficient`, `producer_efficiency`, `investment_cost`, `fixed_cost` | Base flow rows in `orchestrator.py`. Connectivity supplies conversion coefficients; `techno_pipeline.py` supplies producer efficiency for conversion-asset output flows. Heat/synfuel builders create sector rows. `investment_pipeline.py` adds candidate flow rows/costs. |
-| `investment_limit` | Investment pipeline where configured; otherwise schema default (null). |
+| `investment_max_limit`, `investment_min_limit` | No flow investment-limit source currently assigned; active schema defaults apply (maximum null, minimum `0.0`). |
 
 ### `flow-milestone.csv` (`flow_milestone`)
 

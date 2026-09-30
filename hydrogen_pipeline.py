@@ -124,7 +124,8 @@ def extract_h2_storage(year=None) -> pd.DataFrame:
     config.note_assumption(
         "H2 storage from Hydrogen/H2 STORAGES.xlsx kept PER flexibility class (not collapsed): "
         "one storage asset per (node, Flexibility). MAX POWER->discharge MW, CAPACITY[GWh]->MWh; "
-        "is_seasonal=True for Monthly/Seasonal, False for Daily/Weekly"
+        "internal is_seasonal flag maps to use_inter_period_constraints=True for Monthly/Seasonal, "
+        "False for Daily/Weekly"
         + (" — OVERRIDDEN to False for all classes (config.H2_STORAGE_SEASONAL_AS_HOURLY): the "
            "inter-period route needs a multi-period timeframe, and this build has one annual "
            "period, which would leave a seasonal asset with no hourly level accounting."

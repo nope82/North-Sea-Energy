@@ -161,7 +161,7 @@ def check_assembled(frames: dict[str, pd.DataFrame]) -> list[Check]:
         "asset": [
             "investment_integer",
             "investment_integer_storage_energy",
-            "is_seasonal",
+            "use_inter_period_constraints",
             "ramping",
             "unit_commitment_integer",
         ],
@@ -310,7 +310,10 @@ def check_assembled(frames: dict[str, pd.DataFrame]) -> list[Check]:
         "asset": ["capacity", "capacity_storage_energy", "discount_rate",
                   "economic_lifetime", "technical_lifetime"],
         "asset_both": ["initial_units", "initial_storage_units"],
-        "asset_commission": ["investment_cost", "fixed_cost", "investment_limit"],
+        "asset_commission": ["investment_cost", "fixed_cost", "investment_max_limit",
+                     "investment_max_limit_storage_energy", "investment_min_limit",
+                     "investment_min_limit_storage_energy"],
+        "flow_commission": ["investment_max_limit", "investment_min_limit"],
         "asset_milestone": ["peak_demand", "storage_inflows"],
     }
     for table, columns in nonnegative.items():

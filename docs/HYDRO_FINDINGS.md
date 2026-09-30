@@ -48,7 +48,7 @@ both are real and worth doing — but it means the starting picture must be re-b
 |---|---|---|---|
 | a | "6 reservoirs carry `min_storage_level`/`max_storage_level` profiles (FR, CH open-pump, SE, NO, SK, FI)" | **FALSE** | **Zero** level-bound profiles exist in any built set. `profile_type` counts (2040): `{availability: 281, demand: 130, inflows: 68}`. Also SK00 has *no* reservoir-level data at all and FI00 has *no constraints file whatsoever* — so even the named list is wrong. |
 | b | "~16 other `*_Hydro_Reservoir` assets have inflows but no level bounds" | **FALSE (undercount)** | 37 reservoirs exist, all 37 carry an `inflows` profile; 14 have level data ⇒ **23** without. Including open-pumps and pondage: **50 of 68** inflow-fed storages have no level data. |
-| c | "every hydro storage asset has `is_seasonal=false`" | **TRUE** | All 89 hydro storage assets are `false` (hardcoded `capacity_pipeline.py:521,534,545,556`, rationale at `:489-496`). One *non-hydro* asset is `true`: `NLh2_H2_Storage_Monthly`. |
+| c | "every hydro storage asset has `use_inter_period_constraints=false`" | **TRUE** | All 89 hydro storage assets are `false` (hardcoded `capacity_pipeline.py:521,534,545,556`, rationale at `:489-496`). One *non-hydro* asset is `true`: `NLh2_H2_Storage_Monthly`. |
 | d | "single 8760h timeframe" | **TRUE** | `timeframe-data.csv` = `<year>,8760,1`; `rep-periods-mapping.csv` weight 1.0. |
 | e | "`rep-periods-data.csv` is empty" | **FALSE** | 67 bytes, header + one row: `2040,8760,1,1.0`. Written at `orchestrator.py:391`. |
 | f | "`NO_Hydro_Reservoir` maps its inflow to `NO_Pump_Hydro_Open_Inflow`" | **FALSE** | No such asset names exist (Norway = NOM1/NON1/NOS1/NOS2/NOS3). Every inflow profile is generated from the asset's *own* name, `pname = f"{asset}_inflow"` (`hydro_pipeline.py:184`), and the file is opened with the asset's own `inflow_code`; a missing file `continue`s rather than falling back (`:110`). Cross-mapping is structurally impossible. **No copy-paste error to fix.** |
@@ -86,14 +86,14 @@ def _initial_level_frac(node, code, year):
         return float(v) if v is not None and pd.notna(v) and 0 < v <= 1 else None
 ```
 
-`hydro_pipeline.py:189-196` — converts it to MWh:
+`hydro_pipeline.py` — exports the source fraction in p.u.:
 
 ```python
-            # initial storage level: week-1 MAX_RES from the constraints file x reservoir MWh
+            # initial storage level: week-1 MAX_RES from the constraints file, as p.u.
             sto_mwh = float(r.get("capacity_storage_mwh") or 0.0)
             frac = _initial_level_frac(node, code, year)
             if frac is not None and sto_mwh > 0:
-                milestone[asset]["initial_storage_level"] = round(frac * sto_mwh, 3)
+                milestone[asset]["initial_storage_level"] = round(frac, 6)
 ```
 
 Single write into the output frame: `orchestrator.py:231-238`. **Source of truth = the
@@ -102,9 +102,9 @@ pipeline script** (possibility 1 of the three in the brief), so the fix belongs 
 ### What it actually does today
 
 Not "starts full". It starts each seeded reservoir at **week-1 `MAX_RES`**, the regulatory
-*upper bound* for week 1. Verified: for all 18 seeded assets,
-`initial_storage_level / capacity_storage_energy` reproduces the file's week-1 `MAX_RES` to
-3 dp. Range 0.500 (CH00 open-pump) – 0.945 (SE03), mean ≈ 0.78.
+*upper bound* for week 1. For all 18 seeded assets, the p.u. `initial_storage_level` directly
+stores the file's week-1 `MAX_RES` (rounded to 6 dp). Range 0.500 (CH00 open-pump) – 0.945
+(SE03), mean ≈ 0.78. The pre-spill simulator still converts this fraction to MWh internally.
 
 **The more consequential fact the brief did not mention:** the other 50 inflow-fed storages
 are **cyclic**, not "full". Tulipa (`src/constraints/storage.jl:66-83`) treats a missing
@@ -189,9 +189,9 @@ hand-authored). Schema already supports it: `assets_profiles.profile_type` accep
 
 This was the biggest open risk in the brief, and the answer is favourable.
 
-- **`is_seasonal=false` is the correct setting, not a blocker.** Tulipa creates the hourly
+- **`use_inter_period_constraints=false` is the correct setting, not a blocker.** Tulipa creates the hourly
   `var_storage_level_rep_period` precisely for non-seasonal storage
-  (`src/sql/create-variables.sql:259-293`: `where asset.type = 'storage' and asset.is_seasonal = false`).
+   (`src/sql/create-variables.sql:259-293`: `where asset.type = 'storage' and asset.use_inter_period_constraints = false`).
   Level-bound profiles attach to that variable. Confirmed in a real solve of this dataset:
   `var_storage_level_rep_period.csv` has 141 non-seasonal storage assets × 8760 h = 1,235,160 rows.
 - **Absent profiles default harmlessly** — `_profile_aggregate` (`src/utils.jl:37-39`) returns
@@ -200,7 +200,7 @@ This was the biggest open risk in the brief, and the answer is favourable.
 - **The intra-rep-period route is the right one.** `assets-profiles.csv` +
   `profiles-rep-periods.csv` (8760 hourly p.u. values). The `assets-timeframe-profiles`
   route would collapse to one value per year here and is useless.
-- Counter-example worth noting: the single `is_seasonal=true` asset
+- Counter-example worth noting: the single `use_inter_period_constraints=true` asset
   (`NLh2_H2_Storage_Monthly`) has **no** rep-period level variable and its inter-period
   level is effectively unbounded — in the solved 2040 results it swings −24.6 TWh to
   +21.4 TWh against a 7.5 TWh nameplate. Out of scope here; flagged in §6.
@@ -342,7 +342,7 @@ Build: `TYNDP_YEAR=2040 python run.py`, then frames re-assembled in-process for 
 - `initial_storage_level` seeded for 18 assets, as before (count unchanged; values lowered).
 - Guardrails **G1, G2, G6, G7, G8 PASS**; **G9 (structural storage feasibility) PASSES** —
   the lower start gives the spill pre-simulation more headroom, so spill can only fall.
-- H2: `is_seasonal` now false for all 11 H2 storages; **zero seasonal assets in the build**.
+- H2: `use_inter_period_constraints` now false for all 11 H2 storages; **zero seasonal assets in the build**.
 
 **FAILED — reported, not worked around**
 
@@ -414,7 +414,7 @@ PASS; CSVs exported to `tulipa_input_north_sea_2026/`.
 | Initial level inside hour-1 band | 18/18 |
 | Feasibility screen (max-discharge vs ceiling; no-discharge vs floor) | **18/18 PASS** (was 17/18) |
 | `initial_storage_level` seeded | 18 |
-| `is_seasonal=true` assets | 0 |
+| `use_inter_period_constraints=true` assets | 0 |
 
 Still **not** validated: the actual solve. Julia/Tulipa runs on the Windows machine; the screen
 above is a proxy for "levels respect the envelope", not a substitute for a solved run.

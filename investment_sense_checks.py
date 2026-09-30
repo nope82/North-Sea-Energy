@@ -47,8 +47,8 @@ def build_report(frames: dict, country: str = COUNTRY) -> tuple[pd.DataFrame, li
 	commission = frames["asset_commission"].copy()
 	both = frames["asset_both"].copy()
 	selected_stems = list(getattr(config, "INVESTABLE_TECHS", []))
-	for column in ("investment_cost_storage_energy", "investment_limit",
-				   "investment_limit_storage_energy"):
+	for column in ("investment_cost_storage_energy", "investment_max_limit",
+				   "investment_max_limit_storage_energy"):
 		if column not in commission:
 			commission[column] = pd.NA
 
@@ -62,14 +62,14 @@ def build_report(frames: dict, country: str = COUNTRY) -> tuple[pd.DataFrame, li
 		milestone[["asset", "milestone_year", "investable"]], on="asset", how="left")
 		.merge(commission[["asset", "commission_year", "investment_cost",
 						   "investment_cost_storage_energy", "fixed_cost",
-						   "investment_limit", "investment_limit_storage_energy"]],
+						   "investment_max_limit", "investment_max_limit_storage_energy"]],
 			   on="asset", how="left")
 		.merge(both[["asset", "milestone_year", "initial_units", "initial_storage_units"]],
 			   on=["asset", "milestone_year"], how="left"))
 
 	numeric = ["capacity", "capacity_storage_energy", "initial_units",
 			   "initial_storage_units", "investment_cost", "investment_cost_storage_energy",
-			   "fixed_cost", "investment_limit", "investment_limit_storage_energy"]
+			   "fixed_cost", "investment_max_limit", "investment_max_limit_storage_energy"]
 	for column in numeric:
 		report[column] = pd.to_numeric(report.get(column), errors="coerce")
 	report["installed_mw"] = report["capacity"].fillna(0) * report["initial_units"].fillna(0)
@@ -95,7 +95,7 @@ def build_report(frames: dict, country: str = COUNTRY) -> tuple[pd.DataFrame, li
 
 	# Source ceilings are MW. Utility batteries deliberately remain uncapped.
 	report["cap_reference_installed"] = report["installed_mw"]
-	report["cap_headroom"] = report["investment_limit"]
+	report["cap_headroom"] = report["investment_max_limit"]
 	report["cap_unit"] = "MW"
 	report["cap_scope"] = "asset"
 	battery_candidate = report["selected_stem"].eq("Battery_Storage_4h")
@@ -103,7 +103,7 @@ def build_report(frames: dict, country: str = COUNTRY) -> tuple[pd.DataFrame, li
 		report["asset"].eq(f"{country}00_Battery_Storage"), "installed_mwh"].sum()
 	report.loc[battery_candidate, "cap_reference_installed"] = existing_battery_mwh
 	report.loc[battery_candidate, "cap_headroom"] = report.loc[
-		battery_candidate, "investment_limit_storage_energy"]
+		battery_candidate, "investment_max_limit_storage_energy"]
 	report.loc[battery_candidate, "cap_unit"] = "MWh"
 	report["source_total_ceiling"] = (
 		report["cap_reference_installed"] + report["cap_headroom"])
@@ -131,10 +131,10 @@ def build_report(frames: dict, country: str = COUNTRY) -> tuple[pd.DataFrame, li
 
 	report["cap_status"] = "not_applicable"
 	investable = report["investable"]
-	finite_cap = investable & report["investment_limit"].notna()
+	finite_cap = investable & report["investment_max_limit"].notna()
 	report.loc[investable & ~finite_cap, "cap_status"] = "uncapped"
-	report.loc[finite_cap & report["investment_limit"].gt(0), "cap_status"] = "positive"
-	report.loc[finite_cap & report["investment_limit"].eq(0), "cap_status"] = "no_headroom"
+	report.loc[finite_cap & report["investment_max_limit"].gt(0), "cap_status"] = "positive"
+	report.loc[finite_cap & report["investment_max_limit"].eq(0), "cap_status"] = "no_headroom"
 
 	flags: list[list[str]] = [[] for _ in range(len(report))]
 	expected_capped = investment_pipeline.TYNDP2024_CAPPED_TECHS
@@ -145,9 +145,9 @@ def build_report(frames: dict, country: str = COUNTRY) -> tuple[pd.DataFrame, li
 			flags[position].append("ERROR_MISSING_OR_NONPOSITIVE_CAPEX")
 		if pd.isna(row["fixed_cost"]) or row["fixed_cost"] < 0:
 			flags[position].append("ERROR_MISSING_OR_NEGATIVE_FOM")
-		if row["selected_stem"] in expected_capped and pd.isna(row["investment_limit"]):
+		if row["selected_stem"] in expected_capped and pd.isna(row["investment_max_limit"]):
 			flags[position].append("ERROR_EXPECTED_SUPPLY_CAP_MISSING")
-		if pd.notna(row["investment_limit"]) and row["investment_limit"] < 0:
+		if pd.notna(row["investment_max_limit"]) and row["investment_max_limit"] < 0:
 			flags[position].append("ERROR_NEGATIVE_INVESTMENT_LIMIT")
 		if row["cap_status"] == "uncapped":
 			flags[position].append("REVIEW_UNCAPPED")

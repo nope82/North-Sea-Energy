@@ -165,7 +165,7 @@ def build_hydro_profiles(cap_df, year=None):
     """Return (assets_profiles rows, profiles_rep_periods rows, milestone_updates dict).
 
     milestone_updates: {asset: {storage_inflows, max_energy_timeframe_partition,
-    initial_storage_level (MWh, where a Hydro Constraints file provides week-1 MAX_RES)}}.
+    initial_storage_level (p.u., where a Hydro Constraints file provides week-1 MAX_RES)}}.
     """
     year = year or config.SELECTED_YEAR
     if "hydro" not in cap_df.columns:
@@ -299,12 +299,11 @@ def build_hydro_profiles(cap_df, year=None):
                                     value=round(float(v), 9)))
             milestone[asset] = dict(storage_inflows=round(annual_mwh, 3),
                                     max_energy_timeframe_partition=round(annual_mwh, 3))
-            # initial storage level: week-1 level fraction (config.HYDRO_INITIAL_LEVEL_RULE)
-            # x reservoir MWh — data-sourced from the Hydro Constraints file, never invented.
+            # Tulipa stores initial_storage_level as a fraction of available storage energy.
             sto_mwh = float(r.get("capacity_storage_mwh") or 0.0)
             frac = _initial_level_frac(node, code, year)
             if frac is not None and sto_mwh > 0:
-                milestone[asset]["initial_storage_level"] = round(frac * sto_mwh, 3)
+                milestone[asset]["initial_storage_level"] = round(frac, 6)
                 seeded.append(f"{asset}={frac:.2f}")
             # weekly MIN_RES/MAX_RES -> Tulipa min_storage_level / max_storage_level profiles
             # (p.u. of reservoir energy capacity, same units as the file). Only emitted where
@@ -339,8 +338,9 @@ def build_hydro_profiles(cap_df, year=None):
                      "week1_max": "week-1 MAX_RES"}.get(_rule, _rule)
         config.note_assumption(
             f"Hydro initial_storage_level seeded for {len(seeded)} inflow-fed storages from the "
-            f"TYNDP Hydro Constraints file, rule '{_rule}' = {_rule_txt}, x reservoir MWh "
-            f"(data-sourced): {seeded[:6]}{'...' if len(seeded) > 6 else ''}. Storages with NO "
+            f"TYNDP Hydro Constraints file, rule '{_rule}' = {_rule_txt}, exported as "
+            f"p.u. of storage energy capacity (data-sourced): "
+            f"{seeded[:6]}{'...' if len(seeded) > 6 else ''}. Storages with NO "
             "constraints file keep a blank initial level (Tulipa then runs them cyclically: "
             "start level = end level, chosen by the solver).")
     if bounded:

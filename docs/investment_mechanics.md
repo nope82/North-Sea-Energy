@@ -41,11 +41,11 @@ by the pipeline):
 | File | Investment-relevant columns | Keyed by |
 |---|---|---|
 | `asset.csv` | `capacity` (MW **per unit**), `capacity_storage_energy` (MWh/unit), `discount_rate` (ratio), `economic_lifetime` (y), `technical_lifetime` (y), `investment_integer`, `investment_integer_storage_energy`, `vintage_method` | asset |
-| `asset-commission.csv` | `investment_cost` (CUR/MW), `investment_cost_storage_energy` (CUR/MWh), `fixed_cost` (CUR/MW/y), `fixed_cost_storage_energy`, `investment_limit` (MW), `investment_limit_storage_energy` (MWh) | asset × commission_year |
+| `asset-commission.csv` | `investment_cost` (CUR/MW), `investment_cost_storage_energy` (CUR/MWh), `fixed_cost` (CUR/MW/y), `fixed_cost_storage_energy`, `investment_max_limit` (MW), `investment_max_limit_storage_energy` (MWh), `investment_min_limit` (MW), `investment_min_limit_storage_energy` (MWh) | asset × commission_year |
 | `asset-milestone.csv` | `investable` (bool) | asset × milestone_year |
 | `asset-both.csv` | `initial_units`, `initial_storage_units`, `decommissionable` | asset × milestone_year × commission_year |
 | `flow.csv` | `capacity` (MW/unit), `discount_rate`, `economic_lifetime`, `technical_lifetime`, `investment_integer`, `is_transport` | from×to |
-| `flow-commission.csv` | `investment_cost` (CUR/MW), `fixed_cost`, `investment_limit` | from×to × commission_year |
+| `flow-commission.csv` | `investment_cost` (CUR/MW), `fixed_cost`, `investment_max_limit`, `investment_min_limit` | from×to × commission_year |
 | `flow-milestone.csv` | `investable` | from×to × milestone_year |
 | `flow-both.csv` | `initial_import_units`, `initial_export_units`, `decommissionable` | from×to × my × cy |
 
@@ -122,9 +122,10 @@ within-year (objectives `assets_fixed_cost_*.jl`) — FOM belongs there, not in
 
 - Per-asset flag `investment_integer` (and `investment_integer_storage_energy`,
   flow `investment_integer`), schema default **false → continuous**.
-  Variable construction: `src/variables/investments.jl:7-63` — lower bound 0,
-  upper bound `investment_limit / capacity` (floored if integer; **Inf if
-  `investment_limit` is null**), integrality straight from the flag.
+  Variable construction: `src/variables/investments.jl:7-63` — lower bound
+  `investment_min_limit / capacity` (currently defaulted to zero), upper bound
+  `investment_max_limit / capacity` (floored if integer; **Inf if
+  `investment_max_limit` is null**), integrality straight from the flag.
 - **Built 2040 set: all `investment_integer` empty → continuous.** The only integer
   risk would be self-inflicted.
 - **Unit size**: because the variable counts **units of `capacity` MW**, a continuous
@@ -155,13 +156,13 @@ within-year (objectives `assets_fixed_cost_*.jl`) — FOM belongs there, not in
   requires `milestone_year == commission_year` in `asset_both`
   (`src/data-validation.jl:372-396`). Our CSVs satisfy this. The `compact_*` methods
   track per-vintage efficiencies/profiles — not needed for the sweep.
-- **Max build rate: exists.** `asset-commission.investment_limit` is a per-asset,
-  per-commission-year MW cap that becomes the investment variable's upper bound
-  (`src/variables/investments.jl:22-26,55-63`) and appears in capacity constraints
-  (`src/constraints/capacity.jl:133-146`). Null = unlimited. Note the schema's
-  `unit_of_measure` says "MWh" for `investment_limit` — the code divides it by
-  `capacity` (MW/unit) to bound a unit count, so it is **MW**; the schema label is
-  a doc bug upstream. (Sweep spec §7's nuclear build cap has a native home.)
+- **Build-rate bounds:** `asset-commission.investment_max_limit` and
+  `investment_min_limit` are per-asset, per-commission-year MW bounds; the maximum
+  becomes the investment variable's upper bound (`src/variables/investments.jl:22-26,55-63`)
+  and appears in capacity constraints (`src/constraints/capacity.jl:133-146`). Null maximum
+  means unlimited; the minimum currently defaults to zero. The energy-capacity equivalents
+  are `investment_max_limit_storage_energy` and `investment_min_limit_storage_energy`.
+  (Sweep spec §7's nuclear build cap has a native home.)
 - **Retirement**: invested units retire automatically at `technical_lifetime`.
   Existing units have no automatic retirement — they exist wherever `asset-both`
   rows say so. *Economic* (endogenous) retirement exists via
@@ -211,7 +212,7 @@ within-year (objectives `assets_fixed_cost_*.jl`) — FOM belongs there, not in
 | Unit-size field? | `asset.capacity` (MW per unit) doubles as the investment block; only lumpy if `investment_integer=true` |
 | Commission vs milestone year? | Distinct keys throughout; single-year runs collapse them (2040=2040) |
 | Auto-persistence of a 2035 build into 2040/2050? | Yes, while within `technical_lifetime` (`expressions/multi-year.jl:307`) — existing fleet persistence is data (`asset-both` rows), not automatic |
-| Max build rate? | `asset-commission.investment_limit` (MW per commission year; schema mislabels as MWh); null everywhere today |
+| Max build rate? | `asset-commission.investment_max_limit` (MW per commission year); null everywhere today |
 | Retirement? | Invested: automatic at technical lifetime. Existing: data-driven. Optional economic retirement via `decommissionable` (all false) |
 | Investable today: CCGT/OCGT/nuclear/battery/interconnectors? | **None. Zero investable assets or flows; all costs 0.0. Model is dispatch-only.** |
 

@@ -1,11 +1,11 @@
 # Tulipa TYNDP 2026 pipeline
 
 Self-contained copy of the Python pipeline that converts TYNDP 2026 ENTSO-E data
-into TulipaEnergyModel v0.22 input CSVs. It supports dispatch, investment from
+into TulipaEnergyModel v0.23.2 input CSVs. It supports dispatch, investment from
 the previous native TYNDP horizon, and greenfield investment snapshots. Costs
 are in real 2024 EUR and VoLL is 5000 EUR/MWh.
 
-Builds TulipaEnergyModel **v0.22.x** input CSVs from the TYNDP 2026 data bundle.
+Builds TulipaEnergyModel **v0.23.2** input CSVs from the TYNDP 2026 data bundle.
 The Julia/Tulipa solve is a separate step — this repo only writes the inputs.
 
 ## What's fixed in this snapshot
@@ -40,7 +40,7 @@ which stops the reservoir discharging as freely as the simulation assumed. Missi
 made all seven 2050 runs infeasible (SE02 needed 1.275 TWh of spill, computed as 0).
 
 **H2 seasonal storage** (`config.H2_STORAGE_SEASONAL_AS_HOURLY = True`)
-`NLh2_H2_Storage_Monthly` was the only `is_seasonal=true` asset, which routed it to the
+`NLh2_H2_Storage_Monthly` was the only `use_inter_period_constraints=true` asset, which routed it to the
 inter-period level variable — meaningless under this build's single annual timeframe, so
 it had no hourly level accounting and delivered hydrogen it never stored (level swung
 −24.6 to +21.4 TWh against a 7.5 TWh nameplate). Now on the hourly machinery like every
@@ -111,7 +111,7 @@ python check_storage_level_feasibility.py tulipa_input_north_sea_2026 ...
 | guardrails.py | pre-export gates G1..G12 |
 | make_res_sweep_scenarios.py | RES-value sweep scenario generator (NL VRE lever) |
 | dump_emission_factors.py | per-asset EF/efficiency dump for post-processing |
-| input-schemas2.json | active Tulipa v0.22 input contract, selected by `config.TEMPLATE_JSON` |
+| input-schemas-0.23.2.json | active Tulipa v0.23.2 input contract, selected by `config.TEMPLATE_JSON` |
 | mustrun_validated_cells.csv | validated must-run cells (read from next to code) |
 
 ### RES sweep (optional)

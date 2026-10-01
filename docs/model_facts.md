@@ -55,7 +55,7 @@ Hard stops triggered: **none.** Gate-A decisions required: **5** (§8).
   `unit_commitment='none' AND min_operating_point > 0` (`create-constraints.sql:452-479`).
 - **B2 — This model's data does not pin VRE.** Of 281 profiled VRE producers (2040
   folder): `min_operating_point` NULL on all; `unit_commitment` NULL on all;
-  `min/max_energy_timeframe_partition` NULL on all; `is_seasonal` False; `vre_pipeline.py`
+  `min/max_energy_timeframe_partition` NULL on all; `use_inter_period_constraints` False; `vre_pipeline.py`
   never writes a pinning attribute. The 9 `_MR` must-run assets are all **thermal**, zero
   VRE. Demand consumers are `==`-balanced (correct; doesn't pin supply).
   **The prior-run evidence of equality-pinned RES is refuted for the current build.**
@@ -74,7 +74,7 @@ Hard stops triggered: **none.** Gate-A decisions required: **5** (§8).
 
 - **C1 — Zero investability, all four years.** `investable=False` for 100% of assets
   (1004/1011/1004/986) and 100% of flows (1302/1338/1356/1344); `investment_cost=0`
-  everywhere; `investment_limit` all empty; no group-investment files.
+  everywhere; `investment_max_limit` all empty; no group-investment files.
   ⇒ **The sweep's §7 "one legitimate scope change" is mandatory**: gas must be made
   investable, symmetrically, and the base re-run (this is also investment-spec Phase E).
 - **C2 — Fleet inventory (MW = capacity × initial_units):**
@@ -89,7 +89,7 @@ Hard stops triggered: **none.** Gate-A decisions required: **5** (§8).
     H2 29–48 flows (~157 GW realistic in 2040).
   - **Data traps**: 93 `ens_*` transport slack flows at 1,000,000 MW each; ~5 H2 pipeline
     placeholder caps (0.35–0.42 M MW). Filter both from any aggregate statistics.
-- **C3 — Build-rate field**: `asset-commission.investment_limit` (MW per commission year)
+- **C3 — Build-rate field**: `asset-commission.investment_max_limit` (MW per commission year)
   exists and is empty today. This is where the nuclear build cap will live.
 
 ## 4. Cluster D — CO₂ & other binding constraints
@@ -209,7 +209,7 @@ Hard stops triggered: **none.** Gate-A decisions required: **5** (§8).
 - **Nuclear investability (user-decided deviation from spec §7 default, 2026-07-16):**
   nuclear becomes investable symmetrically (base + all arms). Parameters to sign:
   (i) *where* — proposal: only nodes with existing nuclear in the target year's folder
-  (16/17/19 nodes); (ii) *build cap* — proposal: `investment_limit` per node per snapshot
+  (16/17/19 nodes); (ii) *build cap* — proposal: `investment_max_limit` per node per snapshot
   ≈ one large unit (1.6 GW EPR-class) × plausible parallel builds, e.g. 3.2 GW/node for
   2035, scaling with horizon distance for 2040/2050; FR higher (historic ~3 units/yr).
   Costs: 6.5 M€/MW (2040) per `costs_harmonised.csv`, ±40% sensitivity obligatory.

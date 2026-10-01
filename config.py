@@ -39,7 +39,7 @@ EV_FLEX_SHARE = DATA_2026 / "Electric-Vehicle" / "Electric-Vehicle" / "EV_FLEX_S
 if not EV_FLEX_SHARE.exists() and (DEMAND_DIR / "EV_FLEX_SHARE.xlsx").exists():
     EV_FLEX_SHARE = DEMAND_DIR / "EV_FLEX_SHARE.xlsx"
 
-TEMPLATE_JSON = REPO / "input-schemas2.json"
+TEMPLATE_JSON = REPO / "input-schemas-0.23.2.json"
 OUTPUT_DIR    = REPO / "tulipa_input_north_sea_2026"
 INTERMEDIATE_DIR = REPO / "intermediate_2026"
 
@@ -419,7 +419,7 @@ ENABLE_HYDRO_LEVEL_BOUNDS = True
 #   Read as a data artefact rather than a real operating rule, the CEILING is raised to 1.0 so
 #   the pump can fill; the 0.5 floor is kept as published. Decided 2026-08-04.
 HYDRO_LEVEL_OVERRIDES = {("CH00", "HOL"): {"MAX_RES": 1.0}}
-# Tulipa's is_seasonal=True routes a storage asset to the INTER-PERIOD level variable, which is
+# Tulipa's use_inter_period_constraints=True routes a storage asset to the INTER-PERIOD level variable, which is
 # indexed by timeframe periods — it drops the hourly level variable entirely. That is only
 # meaningful with a MULTI-period timeframe. This build ships ONE annual period (timeframe-data =
 # <year>,8760,1), so a seasonal asset gets a single level variable for the whole year and no

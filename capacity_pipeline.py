@@ -536,13 +536,14 @@ def extract_hydro(df, node):
       Pure Pump (closed)    -> storage, no inflows
     The 'hydro' tag + 'inflow_code' drive the profile build in hydro_pipeline.
 
-    NOTE on is_seasonal: hardcoded False for ALL reservoirs/pumps, matching the
+    NOTE on the internal is_seasonal flag: hardcoded False for ALL reservoirs/pumps, matching the
     working Tulipa reference (which sets False on every reservoir/pump, incl. NO/SE).
     Reason: this build runs ONE 8760-hour representative period (full chronology), so
     the normal storage balance already tracks the reservoir level across the whole
     year -- the inter-period 'seasonal' machinery isn't needed and isn't used.
     REVISIT IF: the temporal setup moves to clustered representative periods (e.g. the
-    3-weather-year setup). Then the big reservoirs WOULD need is_seasonal=True to carry
+    3-weather-year setup). Then the big reservoirs WOULD need Tulipa's
+    use_inter_period_constraints=True to carry
     water across periods, and this should become conditional on the temporal mode.
     """
     rows = []

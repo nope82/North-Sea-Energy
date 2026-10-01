@@ -55,7 +55,7 @@ def audit(folder: str) -> list[tuple[str, float, float, float]]:
         n = len(vals)
         # start level: anchored -> init; cyclic -> least fixed point of the clamped
         # max-discharge map (monotone, bounded by sto -> the orbit from 0 converges).
-        start = float(init) if seeded else 0.0
+        start = float(init) * sto if seeded else 0.0
         if not seeded:
             for _ in range(32):
                 lvl = start

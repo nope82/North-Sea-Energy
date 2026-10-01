@@ -145,8 +145,9 @@ def check_inputs(frames):
             if not len(prof):
                 continue
             turb, cap = (float(x or 0) for x in cap_of.get(a, (0, 0)))
-            lvl = float(init_of.get(a) or 0.0)
-            lvl = 0.0 if pd.isna(lvl) else lvl
+            initial_level_pu = init_of.get(a)
+            lvl = (float(initial_level_pu) * cap
+                   if pd.notna(initial_level_pu) else 0.0)
             over = 0.0
             for v in prof * annual:
                 lvl = max(0.0, lvl + v - turb)

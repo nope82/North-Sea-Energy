@@ -74,8 +74,8 @@ def transform(src: Path, dst: Path) -> dict:
             df.loc[inv & ~keep, "investable"] = "false"
             stats["investable_after"] = int(
                 (df["investable"].astype(str).str.lower() == "true").sum())
-        if f == "asset-commission.csv" and "investment_limit" in df.columns:
-            df["investment_limit"] = pd.NA   # no caps needed: gas is uncapped
+        if f == "asset-commission.csv" and "investment_max_limit" in df.columns:
+            df["investment_max_limit"] = pd.NA   # no caps needed: gas is uncapped
         df.to_csv(dst / f, index=False)
 
     for f in FLOW_FILES:

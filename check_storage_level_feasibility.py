@@ -45,7 +45,7 @@ def check(folder: str, label: str | None = None) -> int:
     bad = 0
     for asset in sorted(set(lb["asset"])):
         C = float(cap[asset]); T = float(turb[asset])
-        I = float(init[asset]); A = float(infl.get(asset, 0.0) or 0.0)
+        I = float(init[asset]) * C; A = float(infl.get(asset, 0.0) or 0.0)
         v = piv[f"{asset}_inflow"].to_numpy() * A
         L = piv[f"{asset}_min_storage_level"].to_numpy() * C
         H = piv[f"{asset}_max_storage_level"].to_numpy() * C

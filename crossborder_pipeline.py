@@ -40,8 +40,12 @@ def build_crossborder(year=None, carrier="electricity"):
     year = year or config.SELECTED_YEAR
     if carrier == "electricity":
         path = config.LINE_DIR / "ReferenceGrid_Electricity.xlsx"
-        scope_nodes = set(config.ONSHORE_NODES)
+        # virtual market buses (review X1, config.virtual_market_nodes(); e.g. PL00E/PL00I) are in scope:
+        # their borders carry the host zone's NTCs
+        virtual = config.virtual_market_nodes()
+        scope_nodes = set(config.ONSHORE_NODES) | set(virtual)
     else:
+        virtual = {}
         path = config.LINE_DIR / "ReferenceGrid_Hydrogen.xlsx"
         scope_nodes = None  # H2 nodes filtered by country prefix
         config.note_assumption(
@@ -57,6 +61,10 @@ def build_crossborder(year=None, carrier="electricity"):
         if scope_nodes is not None:
             if a not in scope_nodes or b not in scope_nodes:
                 continue
+            if a in virtual or b in virtual:
+                config.note_assumption(
+                    f"Virtual market bus border kept: {r['border']} (dir1 {r['dir1']} / dir2 {r['dir2']} MW) "
+                    f"-> {virtual.get(a, a)}<->{virtual.get(b, b)} via a zero-demand bus.")
         else:
             if not (common.in_scope(a) and common.in_scope(b)):
                 continue
@@ -66,6 +74,29 @@ def build_crossborder(year=None, carrier="electricity"):
                          fwd_mw=float(fwd) if pd.notna(fwd) else 0.0,
                          rev_mw=float(rev) if pd.notna(rev) else 0.0))
     return pd.DataFrame(rows)
+
+
+def h2_transit_nodes(year, h2_nodes):
+    """Review X2: hydrogen nodes that exist only in ReferenceGrid_Hydrogen Year_<year> (no demand series, so the
+    demand pipeline never creates them) and route hydrogen between modelled nodes: in scope, not a junction
+    (IB_*, */INT, contracted elsewhere), not Zone 1, and with a border that has capacity to at least TWO modelled
+    hydrogen nodes. A dead end (one neighbour) carries no flow and is left out. 2030-2050: FIh2Al, PLh2nbc."""
+    rg = _read_reference_grid(config.LINE_DIR / "ReferenceGrid_Hydrogen.xlsx", year)
+    known = set(h2_nodes)
+    nbrs = {}
+    for _, r in rg.iterrows():
+        pair = _split_border(r["border"])
+        if pair is None:
+            continue
+        fwd = float(pd.to_numeric(r["dir1"], errors="coerce") or 0.0)
+        rev = float(pd.to_numeric(r["dir2"], errors="coerce") or 0.0)
+        if fwd <= 0 and rev <= 0:
+            continue
+        for n, o in (pair, pair[::-1]):
+            if (n not in known and common.in_scope(n) and not _is_h2_junction(n) and not _is_zone1(n)
+                    and o in known):
+                nbrs.setdefault(n, set()).add(o)
+    return sorted(n for n, s in nbrs.items() if len(s) >= 2)
 
 
 def build_boundary_imports(year=None):

@@ -1,0 +1,1 @@
+branch price-review-corrections, commit 78a3cddd70b1d3d2086ed2ba76001eb5f5f0592d 2026-10-19 NL0R hub electrolyser fix, greenfield gas outages, sweep scripts for hub mode

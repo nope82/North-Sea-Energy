@@ -24,18 +24,22 @@ Level 1.00 is the base itself — this script refuses to regenerate it (spec §2
 """
 from __future__ import annotations
 import hashlib
+import os
 import re
 import shutil
 import sys
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent
-SCEN_DIR = REPO / "scenarios"
+# Optional relocation (defaults = the original layout): SWEEP_BASE_ROOT holds the base builds
+# tulipa_input_north_sea_2026[_<year>], SWEEP_SCEN_DIR receives the level folders.
+BASE_ROOT = Path(os.environ.get("SWEEP_BASE_ROOT", REPO))
+SCEN_DIR = Path(os.environ.get("SWEEP_SCEN_DIR", REPO / "scenarios"))
 # cap_2030 reference: the 2030 build in THIS repo (older copies kept it under
 # "Inputs must run/"; that path is still honoured as a fallback so previously
 # generated scenarios stay reproducible).
 _CAP2030_CANDIDATES = [
-    REPO / "tulipa_input_north_sea_2026_2030" / "asset.csv",     # fresh build in this repo
+    BASE_ROOT / "tulipa_input_north_sea_2026_2030" / "asset.csv",     # fresh build (relocatable)
     REPO / "Inputs Base Runs" / "2030" / "asset.csv",            # packaged delivery layout
     REPO / "Inputs must run" / "tulipa_input_north_sea_2026_2030" / "asset.csv",   # legacy copy
 ]
@@ -53,6 +57,9 @@ if not CAP2030_ASSET_CSV.exists():
 RES_PATTERNS = [
     re.compile(r"^NL00_Wind_Onshore$"),
     re.compile(r"^NL00_Wind_Offshore(_[A-Z0-9]+)?$"),
+    # hub mode (OFFSHORE_HUB_MODE="hub", correction sets C2-C4): Dutch hub wind sits on its own bus as
+    # NL0x_Wind_Offshore / NLLL_Wind_Offshore — same Dutch offshore fleet, so it is scaled too
+    re.compile(r"^NL[0-9A-Z]{2}_Wind_Offshore$"),
     re.compile(r"^NL00_Solar_Photovoltaic$"),
     re.compile(r"^NL00_Solar_Rooftop$"),
 ]
@@ -81,7 +88,7 @@ def sha(path: Path) -> str:
 def generate(year: int, level: float) -> Path:
     if abs(level - 1.0) < 1e-9:
         sys.exit("level=1.00 is the existing base run — do not regenerate it (spec §2)")
-    base = REPO / f"tulipa_input_north_sea_2026{'' if year == 2040 else f'_{year}'}"
+    base = BASE_ROOT / f"tulipa_input_north_sea_2026{'' if year == 2040 else f'_{year}'}"
     if not base.is_dir():
         sys.exit(f"base folder {base.name} not found — rebuild the base first (run.py)")
     caps_y = read_caps(base / "asset.csv")

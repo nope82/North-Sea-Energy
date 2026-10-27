@@ -56,6 +56,11 @@ def extract_thermal(df, node):
     c_rup, c_rdn = hcol("ramp up rate"), hcol("ramp down rate")
     c_bio_u, c_bio_pct = hcol("number of biofuel units"), hcol("biofuel usage")
     c_bio_pr = hcol("custom biofuel price")
+    # Unavailability block (review M1): 'Unavailability' header over three columns — forced outage (annual
+    # rate) %, planned outage number of days, planned outage winter share %. Exact header text, read always,
+    # used only when config.OUTAGE_DERATING is not "none" (corrections_pipeline.outage_profiles).
+    c_unav = next((c for c, v in hdr_cells.items() if v == "unavailability"), None)
+    unav = lambda r, k: (_num(df.iloc[r, c_unav + k]) if c_unav is not None and c_unav + k < df.shape[1] else None)
     fuel = None
     for r in range(hdr + 1, len(df)):
         f0 = df.iloc[r, 0]
@@ -79,7 +84,8 @@ def extract_thermal(df, node):
                    fuel=fuel, fuel_type=(typ or "-"), pemmdb_sheet="Thermal",
                    n_units=n_u,
                    min_stable_pct=_num(df.iloc[r, c_minstable]) if c_minstable is not None else None,
-                   ramp_up_mw_h=r_up, ramp_dn_mw_h=r_dn)
+                   ramp_up_mw_h=r_up, ramp_dn_mw_h=r_dn,
+                   forced_outage_pct=unav(r, 0), planned_outage_days=unav(r, 1), planned_winter_pct=unav(r, 2))
         # ---- biofuel-converted units (config.ENABLE_BIOFUEL_SPLIT) ------------------------
         # PEMMDB flags biofuel plants INSIDE their host fuel row: 'Number of biofuel units'
         # (out of 'Number of units'), 'Biofuel usage [%]' (biofuel ENERGY share in those units
@@ -108,7 +114,10 @@ def extract_thermal(df, node):
                                pemmdb_sheet="Thermal", n_units=float(int(bio_u)),
                                min_stable_pct=row["min_stable_pct"],
                                ramp_up_mw_h=(r_up * share if r_up else None),
-                               ramp_dn_mw_h=(r_dn * share if r_dn else None)),
+                               ramp_dn_mw_h=(r_dn * share if r_dn else None),
+                               forced_outage_pct=row["forced_outage_pct"],
+                               planned_outage_days=row["planned_outage_days"],
+                               planned_winter_pct=row["planned_winter_pct"]),
                           float(int(bio_u)), "Biofuel"))
             if bio_u < n_u:              # fossil remainder stays
                 row["capacity_mw"] = cap - bio_mw
@@ -135,7 +144,8 @@ def extract_thermal(df, node):
                 if U and kpi:
                     remaining = [m - a for m, a in zip(remaining, alloc)]
                 if U and kpi and max(alloc) > 0 and _mustrun_cell_validated(node, kpi):
-                    rows.extend(_apply_must_run(part, U, alloc, ms, unit_mw))
+                    rows.extend(_apply_must_run(part, U, alloc, ms, unit_mw,
+                                                cell=(config.SELECTED_YEAR, _mustrun_cc(node), kpi)))
                 else:
                     if U and kpi and max(alloc) > 0:
                         config.note_approximation(
@@ -166,8 +176,9 @@ def _mustrun_cc(node):
     return node[:2]
 
 
-def _mustrun_cell_validated(node, kpi):
-    """(year, country, kpi) must be in the frozen reconciliation whitelist."""
+def _mustrun_cells():
+    """{(year, country, kpi): row} of the reconciliation whitelist whose verdict is adopted
+    (config.MUSTRUN_VERDICTS; the shipped rows are 'OK'/'TIGHT')."""
     global _MR_CELLS
     if _MR_CELLS is None:
         import csv
@@ -175,12 +186,42 @@ def _mustrun_cell_validated(node, kpi):
             else __import__("pathlib").Path(__file__).parent / "mustrun_validated_cells.csv"
         if not path.exists():
             raise SystemExit(f"ENABLE_MUST_RUN=True but whitelist missing: {path} — STOP.")
+        adopt = set(getattr(config, "MUSTRUN_VERDICTS", ("OK", "TIGHT")))
         with open(path) as f:
-            _MR_CELLS = {(int(r["year"]), r["cc"], r["kpi"]) for r in csv.DictReader(f)}
-    return (config.SELECTED_YEAR, _mustrun_cc(node), kpi) in _MR_CELLS
+            _MR_CELLS = {(int(r["year"]), r["cc"], r["kpi"]): r for r in csv.DictReader(f) if r["verdict"] in adopt}
+    return _MR_CELLS
 
 
-def _apply_must_run(part, U, alloc, ms_pct, unit_mw):
+def _mustrun_cell_validated(node, kpi):
+    """(year, country, kpi) must be in the frozen reconciliation whitelist."""
+    return (config.SELECTED_YEAR, _mustrun_cc(node), kpi) in _mustrun_cells()
+
+
+def _cap_mustrun_floors(df):
+    """Review M3c: for whitelist cells with verdict 'CAPPED', scale every floor of the cell by
+    s = min(1, dash_twh / annual energy of the cell's hourly floors), so no (country, fuel) cell is forced to
+    produce more than TYNDP's own run generates there. dash_twh is the NT+ KPI dashboard generation for the
+    build's weather scenario, stored in the whitelist row. Upper bound on must-run where the cap binds."""
+    cells = {k: r for k, r in _mustrun_cells().items() if r["verdict"] == "CAPPED" and k[0] == config.SELECTED_YEAR}
+    if not cells or "mr_cell" not in df.columns:
+        return df
+    notes = []
+    for k, r in sorted(cells.items()):
+        sel = df["mr_cell"].apply(lambda c: c == k) & (df["must_run"] == True)
+        if not sel.any():
+            continue
+        floor_twh = float((df.loc[sel, "mr_min_operating_point"].astype(float) * df.loc[sel, "capacity_mw"].astype(float)).sum()) * 8.76 / 1000.0
+        dash = float(r["dash_twh"])
+        s = min(1.0, dash / floor_twh) if floor_twh > 0 else 1.0
+        df.loc[sel, "mr_min_operating_point"] = df.loc[sel, "mr_min_operating_point"].astype(float) * s
+        notes.append(f"{k[1]} {k[2]} x{s:.3f}")
+    config.note_approximation(
+        "Must-run of cells whose hard reading exceeds TYNDP's generation adopted with floors capped at TYNDP's "
+        f"generation per (country, fuel) (review M3c; UPPER BOUND where the cap binds): {'; '.join(notes)}.")
+    return df
+
+
+def _apply_must_run(part, U, alloc, ms_pct, unit_mw, cell=None):
     """Split (or annotate) one seam part for its must-run obligation.
 
     Hard hourly floor = MIN monthly obligation x unit size x min-stable (enforced via
@@ -195,14 +236,14 @@ def _apply_must_run(part, U, alloc, ms_pct, unit_mw):
     if mr_max >= U - 1e-9:               # whole part obligated -> annotate in place
         part.update(must_run=True, pemmdb_sheet="Thermal(MR)",
                     mr_min_operating_point=round((ms_pct / 100.0) * (mr_min / U), 6),
-                    mr_min_energy_mwh=min_energy)
+                    mr_min_energy_mwh=min_energy, mr_cell=cell)
         return [part]
     share = mr_max / U
     mr_row = dict(part)
     mr_row.update(asset=part["asset"] + "_MR", capacity_mw=mr_max * unit_mw,
                   n_units=float(int(mr_max)), must_run=True, pemmdb_sheet="Thermal(MR)",
                   mr_min_operating_point=round((ms_pct / 100.0) * (mr_min / mr_max), 6),
-                  mr_min_energy_mwh=min_energy,
+                  mr_min_energy_mwh=min_energy, mr_cell=cell,
                   ramp_up_mw_h=(part.get("ramp_up_mw_h") * share
                                 if part.get("ramp_up_mw_h") else None),
                   ramp_dn_mw_h=(part.get("ramp_dn_mw_h") * share
@@ -825,6 +866,8 @@ def collect_capacities(nodes=None, year=None) -> pd.DataFrame:
     all_rows += extract_offshore_electrolysers(year)
     all_rows += extract_offshore_hubs(year)        # DK offshore hubs folded radially onto DKE1/DKW1
     df = pd.DataFrame(all_rows)
+    if getattr(config, "ENABLE_MUST_RUN", False) and "CAPPED" in getattr(config, "MUSTRUN_VERDICTS", ()):
+        df = _cap_mustrun_floors(df)
     config.note_assumption(
         "Capacities read from per-node PEMMDB_2.X workbooks (2026); offshore wind folded "
         "radially via the onshore node 'Offshore wind Total' (Register radial default).")

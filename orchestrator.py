@@ -84,6 +84,11 @@ def assemble():
     e_nodes = [c.split("_", 2)[2] for c in elec_wide.columns if c != "hour"]
     h2_nodes = [c.split("_", 2)[2] for c in h2_wide.columns if c != "hour"]
     demand_assets = dframes["assets"]; peaks = dframes["peaks"]
+    # review X2: hydrogen nodes that exist only in the H2 reference grid (no demand) but route hydrogen
+    # between modelled nodes (FIh2Al, PLh2nbc) -> zero-demand H2 nodes, so their borders are kept.
+    # They take part in transport and ENS only; no asset is re-homed onto them.
+    h2_transit = (xb.h2_transit_nodes(YEAR, h2_nodes)
+                  if getattr(config, "ENABLE_H2_TRANSIT_NODES", False) else [])
 
     # ---- 2a. extra-EU H2 imports: TYNDP two-band corridors (LTC 0-cost + marginal) ----------
     h2_import_ctx = None
@@ -149,9 +154,13 @@ def assemble():
     hub_nodes = (sorted(set(supply.loc[supply["hub_node"] == True, "node"]))
                  if "hub_node" in supply.columns else [])
 
+    # virtual market buses (review X1, config.virtual_market_nodes(), e.g. PL00E/PL00I): zero-demand buses
+    # that carry the ReferenceGrid NTCs of their host zone
+    virtual_nodes = sorted(config.virtual_market_nodes())
+
     # ---- 4. flows: crossborder (transport) + connectivity (non-transport) ---
-    e_nodes_all = list(e_nodes) + hub_nodes           # hub buses count as electricity nodes
-    xb_flows = xb.to_flows(YEAR, set(e_nodes_all), set(h2_nodes))
+    e_nodes_all = list(e_nodes) + hub_nodes + virtual_nodes   # hub + virtual buses count as electricity nodes
+    xb_flows = xb.to_flows(YEAR, set(e_nodes_all), set(h2_nodes) | set(h2_transit))
     e_demand_set = set(e_nodes_all); h2_demand_set = set(h2_nodes)
     conn_flows = pd.DataFrame(conn.build_flows(supply, YEAR, e_demand_set, h2_demand_set))
 
@@ -274,7 +283,7 @@ def assemble():
 
     # offshore-hub buses (hub mode): zero-demand consumer nodes so the hub wind producer + its
     # transmission cables have a balance point. No demand, no profile.
-    for hub in hub_nodes:
+    for hub in hub_nodes + virtual_nodes:
         a = f"{hub}_E_Demand_{YEAR}"
         asset_rows.append(dict(asset=a, type="consumer", capacity=0.0,
                                capacity_storage_energy=0.0, energy_to_power_ratio=0.0,
@@ -292,6 +301,36 @@ def assemble():
         config.note_assumption(
             f"Offshore-hub mode: {len(hub_nodes)} hub bus nodes created (zero demand) with their "
             "wind producers + ReferenceGrid cables to neighbours.")
+    if virtual_nodes:
+        config.note_assumption(
+            f"Virtual market buses created (zero demand, no ENS, no supply): {virtual_nodes} -> "
+            f"{config.virtual_market_nodes()}; they carry the ReferenceGrid NTCs of their host zone "
+            "(Poland: one-directional export/import legs + 3000 MW aggregate caps). Review X1.")
+
+    # hydrogen transit nodes (review X2): written exactly like the zero-demand H2 nodes of the demand
+    # pipeline (consumer, peak 0, a demand profile of zeros, an ENS flow below)
+    transit_ap, transit_rp = [], []
+    for node in h2_transit:
+        a = f"{node}_H_Demand_{YEAR}"
+        asset_rows.append(dict(asset=a, type="consumer", capacity=0.0,
+                               capacity_storage_energy=0.0, energy_to_power_ratio=0.0,
+                               investment_method="none", storage_method_energy="",
+                               is_seasonal=_b(False)))
+        both_rows.append(dict(asset=a, commission_year=YEAR, milestone_year=YEAR,
+                              initial_units=1.0, initial_storage_units=0.0,
+                              decommissionable=_b(False)))
+        comm_rows.append(dict(asset=a, commission_year=YEAR, conversion_efficiency=1.0,
+                              investment_cost=0.0, fixed_cost=0.0,
+                              storage_charging_efficiency=1.0, storage_discharging_efficiency=1.0))
+        mile_rows.append(dict(asset=a, milestone_year=YEAR, investable=_b(False),
+                              peak_demand=0.0, storage_inflows=0.0))
+        transit_ap.append(dict(asset=a, commission_year=YEAR, profile_name=a, profile_type="demand"))
+        transit_rp.append(pd.DataFrame(dict(milestone_year=YEAR, profile_name=a, rep_period=1,
+                                            timestep=range(1, HOURS + 1), value=0.0)))
+    if h2_transit:
+        config.note_assumption(
+            f"Hydrogen transit nodes (review X2): {h2_transit} exist only in ReferenceGrid_Hydrogen; created as "
+            "zero-demand H2 nodes so the borders through them are kept (dead ends with one neighbour are not).")
 
     # ENS producer (single asset, wired to every demand node below) — 2024 design
     if config.ENABLE_ENS:
@@ -355,9 +394,12 @@ def assemble():
                      config.ENS_CAPACITY_MW, op=config.ENS_PRICE_EUR_PER_MWH,
                      iexp=1.0, iimp=0.0)
             n_ens += 1
-        for node in h2_nodes:
+        # review M6: unserved hydrogen may be priced apart (config.H2_ENS_PRICE_EUR_PER_MWH; None = VoLL)
+        h2_ens = getattr(config, "H2_ENS_PRICE_EUR_PER_MWH", None)
+        h2_ens = config.ENS_PRICE_EUR_PER_MWH if h2_ens is None else float(h2_ens)
+        for node in list(h2_nodes) + list(h2_transit):
             add_flow("ens", f"{node}_H_Demand_{YEAR}", "hydrogen", True,
-                     config.ENS_CAPACITY_MW, op=config.ENS_PRICE_EUR_PER_MWH,
+                     config.ENS_CAPACITY_MW, op=h2_ens,
                      iexp=1.0, iimp=0.0)
             n_ens += 1
         config.note_assumption(
@@ -376,6 +418,8 @@ def assemble():
         ap_hyd["commission_year"] = YEAR
     prof_parts = [ap_demand, ap_vre, ap_hyd]
     rp_parts = [rp_demand, rp_vre, hydro_rp]
+    if transit_ap:                                    # review X2: zero demand profiles of the transit nodes
+        prof_parts.append(pd.DataFrame(transit_ap)); rp_parts.extend(transit_rp)
     if h2imp_ap is not None and len(h2imp_ap):        # hourly pipeline-corridor capacity profiles
         h2imp_ap = h2imp_ap.copy(); h2imp_ap["commission_year"] = YEAR
         prof_parts.append(h2imp_ap); rp_parts.append(h2imp_rp)
@@ -430,12 +474,19 @@ def assemble():
             if hdf is not None and len(hdf):
                 frames[k] = pd.concat([frames[k], hdf], ignore_index=True)
 
+    # ---- 8c. Price-formation review corrections (config switches; no-ops at their defaults) ----------
+    import corrections_pipeline
+    corrections_pipeline.apply(frames, supply, YEAR)
+
     # ---- 9. Investment wiring (sweep Gate A; symmetric in base + all arms) ----------
     # Must run LAST so it sees every asset row (incl. heat/synfuel additions). With
     # config.ENABLE_INVESTMENT off the build stays byte-identical to pure dispatch.
     if getattr(config, "ENABLE_INVESTMENT", False):
         import investment_pipeline
         investment_pipeline.apply(frames)
+        # greenfield gas created above has no PEMMDB row: derate it like the fleet it joins (review M1)
+        if getattr(config, "OUTAGE_DERATING", "none") != "none":
+            corrections_pipeline.outage_profiles_greenfield(frames, supply, YEAR, config.OUTAGE_DERATING)
 
     return frames, dict(supply=supply, demand=demand_assets, peaks=peaks,
                         e_nodes=e_nodes, h2_nodes=h2_nodes, costs=costs,
@@ -478,13 +529,23 @@ def export(frames):
         f"(CCGT/OCGT_new + Nuclear, costs_harmonised.csv, r=0.04 real) | "
         f"voll_eur_mwh: {config.ENS_PRICE_EUR_PER_MWH}\n"
         f"data_folder: {config.DATA_2026}\n"
-        f"built: {datetime.datetime.now().isoformat(timespec='seconds')}\n")
+        + (f"corrections: {getattr(config, 'CORRECTIONS', 'baseline')} (price-formation review; see config.py) | "
+           f"tulipa_input_schema: {getattr(config, 'TULIPA_INPUT_SCHEMA', '0.22')}\n"
+           if getattr(config, "CORRECTIONS", "baseline") != "baseline" or getattr(config, "TULIPA_INPUT_SCHEMA", "0.22") != "0.22"
+           else "")
+        + f"built: {datetime.datetime.now().isoformat(timespec='seconds')}\n")
     schema_name = {"assets_profiles": "assets_profiles", "profiles_rep_periods": "profiles_rep_periods",
                    "rep_periods_data": "rep_periods_data", "rep_periods_mapping": "rep_periods_mapping",
                    "timeframe_data": "timeframe_data"}
+    aligned = {}
     for table, df in frames.items():
         tkey = table
         if tkey in tmpl:
             df = schema.align_to_template(df, tmpl[tkey])
+        aligned[table] = df
+    if getattr(config, "TULIPA_INPUT_SCHEMA", "0.22") == "0.23":
+        import corrections_pipeline
+        aligned = corrections_pipeline.to_tulipa_023(aligned)
+    for table, df in aligned.items():
         df.to_csv(out / FILENAME[table], index=False)
     return out

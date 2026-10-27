@@ -10,9 +10,11 @@ from pathlib import Path
 # ---------------------------------------------------------------- repo layout
 REPO = Path(__file__).resolve().parent
 # Point this straight at your data folder (edit if you move it).
-# Default is the local workspace DATA_2026 folder; override on another machine by
-# setting the TYNDP_DATA_2026 environment variable.
-DATA_2026 = Path(os.environ.get("TYNDP_DATA_2026", REPO / "DATA_2026"))
+# Default is the Windows OneDrive location; override on another machine by setting
+# the TYNDP_DATA_2026 environment variable (does not change this default path).
+DATA_2026 = Path(os.environ.get(
+    "TYNDP_DATA_2026",
+    r"C:\Users\hernandezsernar\OneDrive - TNO\Documents\Models\Tulipa\Tulip 2026\TYNDP 2026"))
 
 # Sub-trees (the doubled folder names are how the archive unpacked)
 PEMMDB_DIR   = DATA_2026 / "PEMMDB_2.X" / "PEMMDB_2.X"
@@ -392,6 +394,101 @@ ENS_CAPACITY_MW = 1_000_000.0     # huge -> never the binding limit (2024 value)
 # ENS, hydrogen ENS and heat shed alike (all three read this constant).
 # NOTE: changes the base — all pre-2026-07-16 result exports are on the old 1000 basis.
 ENS_PRICE_EUR_PER_MWH = 5000.0
+
+# ---------------------------------------------------------------- price-formation review corrections
+# From the 2026-10 price-formation review (review/PHASE4_REPORT.md, review/experiments/LOG.md). Each switch
+# below holds the shipped (pre-review) value; the named set in CORRECTIONS is applied on top of them.
+# DEFAULT SET = "C3" (user decision 2026-10-14): both bug fixes, offshore hubs on their own cables, nuclear
+# must-run, seasonal outages, storage charging tie-breaker. "baseline" with TULIPA_INPUT_SCHEMA="0.22"
+# reproduces the shipped input folders exactly. Choose a set with TYNDP_CORRECTIONS (environment) or
+# CORRECTIONS (here); the sets are the ones solved in the review. Codes in brackets are the review's IDs.
+#
+# [X1] Poland's NTCs sit on two virtual market buses in ReferenceGrid_Electricity (PL00E export side,
+#      PL00I import side, each with an aggregate 3000 MW leg to PL00). Off, the scope filter drops them
+#      and Poland has no link to DE, CZ, SK. Bug fix.
+ENABLE_VIRTUAL_MARKET_NODES = False
+_VIRTUAL_MARKET_NODES = {"PL00E": "PL00", "PL00I": "PL00"}
+
+
+def virtual_market_nodes() -> dict:
+    """Virtual MARKET nodes of ReferenceGrid_Electricity that carry a zone's NTCs (Poland: PL00E export legs
+    PL00E-DE00/CZ00/SK00 and PL00-PL00E 3000 MW aggregate; PL00I import legs and PL00I-PL00 3000 MW). They are
+    not zones (no demand, no supply, no ENS) and are built as zero-demand buses like offshore hubs. Kept only
+    when the host zone is in the perimeter. Empty unless ENABLE_VIRTUAL_MARKET_NODES (review X1)."""
+    if not ENABLE_VIRTUAL_MARKET_NODES:
+        return {}
+    return {v: z for v, z in _VIRTUAL_MARKET_NODES.items() if z in ONSHORE_NODES}
+# [X2] Hydrogen nodes that exist only in ReferenceGrid_Hydrogen (no demand, e.g. FIh2Al, PLh2nbc) are
+#      created as zero-demand hydrogen nodes so their borders are kept. Off, every border through them
+#      is dropped (the Nordic-Baltic corridor). Bug fix.
+ENABLE_H2_TRANSIT_NODES = False
+# [M2 refinement] With OFFSHORE_HUB_MODE = "hub": every offshore hub electrolyser draws from its hub
+#      bus (not the onshore host), and a hub with wind or an electrolyser but no cable in the reference
+#      grid becomes a bus of its own instead of staying folded onto its host.
+ENABLE_HUB_REFINEMENT = False
+# Must-run whitelist rows (mustrun_validated_cells.csv) are adopted when their verdict is listed here.
+# "OK"/"TIGHT" are the shipped rows. [M4] "NUCLEAR": nuclear cells that pass the same reconciliation
+# test. [M3c] "CAPPED": cells whose hard reading exceeds TYNDP's generation, adopted with every floor of
+# the cell scaled by min(1, dash_twh / annual energy of the cell's hourly floors) — an upper bound on
+# must-run where the cap binds.
+MUSTRUN_VERDICTS = ("OK", "TIGHT")
+# [M1] outage and maintenance derating of every PEMMDB Thermal asset (incl. biofuel and must-run splits)
+#      as an availability profile: "none" | "flat" | "seasonal".
+#      flat:     a = (1 - forced outage %) x (1 - planned outage days / 365)
+#      seasonal: a_winter = (1 - forced) x (1 - planned days x w / D_winter), a_summer likewise with
+#                (1 - w) / D_summer, w = PEMMDB winter share of planned days; same annual mean as flat.
+OUTAGE_DERATING = "none"
+OUTAGE_WINTER_MONTHS = (10, 11, 12, 1, 2, 3)   # ASSUMPTION: no TYNDP document defines winter
+# [D1] cost on every storage charging flow (EUR/MWh). 0.01 removes same-hour charge/discharge at
+#      zero price without moving any price. Diagnostic tie-breaker, not a TYNDP parameter.
+STORAGE_CHARGE_COST_EUR_MWH = 0.0
+# [M6] price of unserved hydrogen; None = ENS_PRICE_EUR_PER_MWH. 3000 is INFERRED (highest hydrogen
+#      price in the TYNDP dashboard), not published.
+H2_ENS_PRICE_EUR_PER_MWH = None
+# Input schema of the TulipaEnergyModel version that will read the folder: "0.22" | "0.23".
+# Default "0.23": the solver machine runs TulipaEnergyModel 0.23 since 2026-10-14.
+TULIPA_INPUT_SCHEMA = os.environ.get("TULIPA_INPUT_SCHEMA", "0.23")
+
+CORRECTION_SETS = {
+    "baseline": {},
+    "C1": dict(ENABLE_VIRTUAL_MARKET_NODES=True, ENABLE_H2_TRANSIT_NODES=True),
+    "C2": dict(ENABLE_VIRTUAL_MARKET_NODES=True, ENABLE_H2_TRANSIT_NODES=True, OFFSHORE_HUB_MODE="hub",
+               ENABLE_HUB_REFINEMENT=True, MUSTRUN_VERDICTS=("OK", "TIGHT", "NUCLEAR"),
+               OUTAGE_DERATING="flat", STORAGE_CHARGE_COST_EUR_MWH=0.01),
+    "C3": dict(ENABLE_VIRTUAL_MARKET_NODES=True, ENABLE_H2_TRANSIT_NODES=True, OFFSHORE_HUB_MODE="hub",
+               ENABLE_HUB_REFINEMENT=True, MUSTRUN_VERDICTS=("OK", "TIGHT", "NUCLEAR"),
+               OUTAGE_DERATING="seasonal", STORAGE_CHARGE_COST_EUR_MWH=0.01),
+    "C4": dict(ENABLE_VIRTUAL_MARKET_NODES=True, ENABLE_H2_TRANSIT_NODES=True, OFFSHORE_HUB_MODE="hub",
+               ENABLE_HUB_REFINEMENT=True, MUSTRUN_VERDICTS=("OK", "TIGHT", "NUCLEAR", "CAPPED"),
+               OUTAGE_DERATING="seasonal", STORAGE_CHARGE_COST_EUR_MWH=0.01),
+}
+CORRECTION_SETS["C2M6"] = dict(CORRECTION_SETS["C2"], H2_ENS_PRICE_EUR_PER_MWH=3000.0)
+CORRECTIONS = os.environ.get("TYNDP_CORRECTIONS", "C3")
+
+
+def apply_corrections(name: str | None = None) -> None:
+    """Set the switches of a named correction set (call again after overriding CORRECTIONS)."""
+    global CORRECTIONS, OUTPUT_DIR
+    CORRECTIONS = name or CORRECTIONS
+    if CORRECTIONS not in CORRECTION_SETS:
+        raise SystemExit(f"config.CORRECTIONS='{CORRECTIONS}' unknown. Allowed: {sorted(CORRECTION_SETS)}")
+    g = globals()
+    for k, v in CORRECTION_SETS[CORRECTIONS].items():
+        assert k in g, f"correction set {CORRECTIONS} names unknown switch {k}"
+        g[k] = v
+    if OFFSHORE_HUB_MODE == "hub" and not OUTPUT_DIR.name.endswith("_obz") and "_obz_" not in OUTPUT_DIR.name:
+        OUTPUT_DIR = OUTPUT_DIR.with_name(OUTPUT_DIR.name + "_obz")
+    if CORRECTIONS != "baseline" and not OUTPUT_DIR.name.endswith("_" + CORRECTIONS):
+        OUTPUT_DIR = OUTPUT_DIR.with_name(OUTPUT_DIR.name + "_" + CORRECTIONS)
+    if OUTAGE_DERATING not in ("none", "flat", "seasonal"):
+        raise SystemExit(f"config.OUTAGE_DERATING='{OUTAGE_DERATING}' unknown")
+    if TULIPA_INPUT_SCHEMA not in ("0.22", "0.23"):
+        raise SystemExit(f"config.TULIPA_INPUT_SCHEMA='{TULIPA_INPUT_SCHEMA}' unknown")
+    if ENABLE_HUB_REFINEMENT and OFFSHORE_HUB_MODE != "hub":
+        raise SystemExit("ENABLE_HUB_REFINEMENT needs OFFSHORE_HUB_MODE = 'hub'")
+
+
+apply_corrections()
 
 # Approximations / deviations accumulated at runtime for the final audit
 INHERITED_ASSUMPTIONS: list[str] = []

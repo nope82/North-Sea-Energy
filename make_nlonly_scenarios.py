@@ -22,6 +22,7 @@ Deterministic; writes scenarios_nlonly/manifest.csv with hashes and counts.
 """
 from __future__ import annotations
 import hashlib
+import os
 import shutil
 import sys
 from pathlib import Path
@@ -29,7 +30,11 @@ from pathlib import Path
 import pandas as pd
 
 REPO = Path(__file__).resolve().parent
-OUTROOT = REPO / "scenarios_nlonly"
+# Optional relocation (defaults = the original layout): SWEEP_BASE_ROOT holds the base builds,
+# SWEEP_SCEN_DIR the level folders of make_res_sweep_scenarios.py, SWEEP_NLONLY_DIR the output.
+BASE_ROOT = Path(os.environ.get("SWEEP_BASE_ROOT", REPO))
+SCEN_ROOT = Path(os.environ.get("SWEEP_SCEN_DIR", REPO / "scenarios"))
+OUTROOT = Path(os.environ.get("SWEEP_NLONLY_DIR", REPO / "scenarios_nlonly"))
 BASE_FOLDER = {2030: "tulipa_input_north_sea_2026_2030",
                2035: "tulipa_input_north_sea_2026_2035",
                2040: "tulipa_input_north_sea_2026",
@@ -74,8 +79,10 @@ def transform(src: Path, dst: Path) -> dict:
             df.loc[inv & ~keep, "investable"] = "false"
             stats["investable_after"] = int(
                 (df["investable"].astype(str).str.lower() == "true").sum())
-        if f == "asset-commission.csv" and "investment_limit" in df.columns:
-            df["investment_limit"] = pd.NA   # no caps needed: gas is uncapped
+        if f == "asset-commission.csv":
+            for c in ("investment_limit", "investment_max_limit"):   # 0.22 / 0.23 schema
+                if c in df.columns:
+                    df[c] = pd.NA   # no caps needed: gas is uncapped
         df.to_csv(dst / f, index=False)
 
     for f in FLOW_FILES:
@@ -121,12 +128,12 @@ def main():
     for year, bf in BASE_FOLDER.items():
         if only and year not in only:
             continue
-        jobs.append((f"y{year}_l100_base", REPO / bf))
+        jobs.append((f"y{year}_l100_base", BASE_ROOT / bf))
         if year not in SWEEP_YEARS:
             continue
         for lvl in LEVELS:
             sid = f"y{year}_l{lvl}"
-            jobs.append((sid, REPO / "scenarios" / sid))
+            jobs.append((sid, SCEN_ROOT / sid))
     for sid, src in jobs:
         if not src.exists():
             raise SystemExit(f"missing source folder: {src}")

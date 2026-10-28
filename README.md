@@ -79,6 +79,36 @@ For a previous-horizon investment snapshot, use `investment_snapshot` instead.
 The baseline mapping is 2035 <- 2030, 2040 <- 2035, and 2050 <- 2040; a 2030
 investment snapshot is greenfield.
 
+### Target-year capacity exception (investment snapshots)
+
+In a previous-horizon investment snapshot the existing fleet comes from
+`EXISTING_CAPACITY_YEAR`, **except** for the following technologies, which take
+their capacities from `SELECTED_YEAR` and stay fixed (non-investable):
+
+| Category | Selection rule (seam columns) |
+|---|---|
+| Hydro | `hydro` set (RoR, reservoir, pondage, open/closed pumped storage) |
+| Nuclear | `fuel` = Nuclear |
+| Coal | `fuel` = Hard coal or Lignite (Oil shale is **not** included) |
+| Biofuel on coal/nuclear hosts | `fuel` = Biofuel and `host_fuel` in the set above |
+| DSR | `is_dsr` (`<node>_Demand_Side_Response`) |
+
+Decisions:
+- The thermal fuel set is `config.TARGET_YEAR_CAPACITY_FUELS`
+  (`{"nuclear", "hard coal", "lignite"}`).
+- Rows are selected by fuel/flag, not by asset name, so must-run `_MR` splits and
+  biofuel splits follow their host plant even when the split differs between years.
+  All baseline-year rows of these categories are dropped and replaced by the
+  selected-year rows (`orchestrator._use_target_year_fixed`).
+- `Nuclear` is removed from `INVESTABLE_TECHS` whenever
+  `EXISTING_CAPACITY_YEAR != SELECTED_YEAR`; 2030, greenfield and dispatch runs
+  keep the configured menu.
+- Greenfield snapshots are unchanged: only hydro storage is retained there.
+
+Example (2050 <- 2040): nuclear 150.3 GW, hard coal 10.0 GW, lignite 16.6 GW,
+DSR 193.6 GW and hydro 319.0 GW are taken from 2050; all other assets keep their
+2040 baseline. The per-category counts and MW are logged in `provenance.txt`.
+
 ## Batch builds (bash)
 
 ```bash
@@ -140,7 +170,9 @@ contains these 16 supported technology stems:
   `Hydrogen_CCGT`, and `Hydrogen_OCGT`.
 
 List any supported subset to narrow the investment menu. Dispatch snapshots
-ignore this menu and retain the dispatch-only behavior.
+ignore this menu and retain the dispatch-only behavior. In previous-horizon
+investment snapshots `Nuclear` is dropped automatically, because its fleet is
+fixed at `SELECTED_YEAR` (see *Target-year capacity exception*).
 
 How it works: assets are matched on the name suffix `_{stem}`; `_MR` must-run
 splits are never made investable. In the default radial offshore mode, dedicated
@@ -174,7 +206,8 @@ Caveats baked into the menu (see docs/cost_provenance.md):
 | `HYDRO_LEVEL_OVERRIDES` | `{("CH00","HOL"): {"MAX_RES": 1.0}}` | documented deviation: the file pins MIN=MAX=0.5, freezing the pump |
 | `H2_STORAGE_SEASONAL_AS_HOURLY` | `True` | route seasonal storage to hourly level accounting |
 | `TULIPA_MODEL_MODE` | `investment_snapshot` | select dispatch, previous-horizon investment, or greenfield investment |
-| `INVESTABLE_TECHS` | supported 16-technology set | ignored by dispatch snapshots |
+| `INVESTABLE_TECHS` | supported 16-technology set | ignored by dispatch snapshots; `Nuclear` dropped when the baseline year differs |
+| `TARGET_YEAR_CAPACITY_FUELS` | `{"nuclear", "hard coal", "lignite"}` | thermal fuels whose fleet uses `SELECTED_YEAR` (plus hydro and DSR) |
 | `ENS_PRICE_EUR_PER_MWH` | `5000` | was 1000, which sat *below* real DSR bids (HR 2999) |
 | Per-tech build caps | TYNDP2024 residual total-ceiling headroom for solar, wind, and nuclear; batteries uncapped | investment_pipeline.py |
 | Greenfield gas nodes | ["NL00"] (only acts if a gas stem is selected) | config.py: GREENFIELD_GAS_NODES |

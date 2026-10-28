@@ -46,7 +46,7 @@ INTERMEDIATE_DIR = REPO / "intermediate_2026"
 # ---------------------------------------------------------------- binding decisions
 SCENARIO = "NationalTrends"     # PEMMDB filename token (capacities are NT+ in ALL variants, by design)
 SCENARIO_PRICE_KEY = "NT"       # sheet/column key used in price & CO2 workbooks (overridden below)
-SELECTED_YEAR = 2040            # 2030 | 2035 | 2040 | 2050 (Phase-0 inventory: all four COMPLETE for NT)
+SELECTED_YEAR = 2050            # 2030 | 2035 | 2040 | 2050 (Phase-0 inventory: all four COMPLETE for NT)
 # Optional override for scripted year sweeps (env var TYNDP_YEAR), same validation:
 SELECTED_YEAR = int(os.environ.get("TYNDP_YEAR", SELECTED_YEAR))
 if SELECTED_YEAR not in (2030, 2035, 2040, 2050):
@@ -88,6 +88,9 @@ EXISTING_CAPACITY_YEAR = (
     _PREVIOUS_TYNDP_YEAR[SELECTED_YEAR]
     if MODEL_MODE == "investment_snapshot" and SELECTED_YEAR > 2030
     else SELECTED_YEAR)
+# Thermal fuels (lowercase PEMMDB 'Fuel') whose existing fleet is taken from SELECTED_YEAR, like
+# hydro and DSR, instead of EXISTING_CAPACITY_YEAR. Biofuel splits follow their host fuel.
+TARGET_YEAR_CAPACITY_FUELS = {"nuclear", "hard coal", "lignite"}
 
 # TODO(endogenous multi-year): add retirement dates/vintage survival rules, then support:
 # - a 2030 TYNDP starting fleet with investments surviving into later milestones;
@@ -270,6 +273,9 @@ INVESTABLE_TECHS: list = ["H2_Storage_Daily", "H2_Storage_Monthly", "Electrolyse
                           "Wind_Offshore", "Solar_Photovoltaic", "Solar_Rooftop", "Nuclear",
                           "Gas_CCGT_new", "Gas_OCGT_new", "Gas_CCGT_CCS",
                           "Hydrogen_CCGT", "Hydrogen_OCGT"]
+# Nuclear is fixed at its SELECTED_YEAR fleet whenever the brownfield baseline is an earlier year.
+if EXISTING_CAPACITY_YEAR != SELECTED_YEAR:
+    INVESTABLE_TECHS = [t for t in INVESTABLE_TECHS if t != "Nuclear"]
 
 # Intentionally fixed: Biofuel rows are converted portions of existing host plants, not a
 # homogeneous new-build technology. Other_RES combines small biomass, geothermal, marine and

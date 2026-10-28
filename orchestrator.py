@@ -37,21 +37,42 @@ def _with_previous_baseline(current, previous, baseline_year):
     return combined
 
 
-def _use_target_year_hydro(combined, target, target_year, baseline_year):
-    """Use target-year hydro capacities while retaining the previous-year non-hydro baseline."""
-    if "hydro" not in combined.columns or "hydro" not in target.columns:
+def _target_year_category(df):
+    """Label rows whose capacity comes from the target year (hydro/nuclear/coal/DSR), else None."""
+    fuels = {f.lower() for f in getattr(config, "TARGET_YEAR_CAPACITY_FUELS", ())}
+    cat = pd.Series(None, index=df.index, dtype=object)
+
+    def col(name):
+        return df[name] if name in df.columns else pd.Series(None, index=df.index, dtype=object)
+
+    fuel = col("fuel").astype(str).str.strip().str.lower()
+    host = col("host_fuel").astype(str).str.strip().str.lower()
+    cat[fuel.isin(fuels)] = fuel[fuel.isin(fuels)]
+    bio = fuel.eq("biofuel") & host.isin(fuels)
+    cat[bio] = "biofuel (" + host[bio] + " host)"
+    cat[col("is_dsr").eq(True)] = "dsr"
+    cat[col("hydro").notna()] = "hydro"
+    return cat
+
+
+def _use_target_year_fixed(combined, target, target_year, baseline_year):
+    """Use target-year capacities for hydro, nuclear, coal and DSR; keep the baseline for the rest."""
+    target_cat = _target_year_category(target)
+    target_fixed = target[target_cat.notna()].copy()
+    if target_fixed.empty:
         return combined
-    target_hydro = target[target["hydro"].notna()].copy()
-    if target_hydro.empty:
-        return combined
-    target_hydro["_baseline_zero"] = False
+    target_fixed["_baseline_zero"] = False
     combined = pd.concat(
-        [combined[combined["hydro"].isna()], target_hydro], ignore_index=True
+        [combined[_target_year_category(combined).isna()], target_fixed], ignore_index=True
     )
+    summary = (target_fixed.assign(_cat=target_cat[target_cat.notna()])
+               .groupby("_cat")["capacity_mw"].agg(["count", "sum"]))
+    detail = "; ".join(f"{c}: {int(r['count'])} assets, {r['sum']:,.0f} MW"
+                       for c, r in summary.iterrows())
     config.note_assumption(
-        f"Investment snapshot capacity exception: non-hydro assets use the {baseline_year} "
-        f"brownfield baseline; {len(target_hydro)} hydro assets use {target_year} capacities "
-        "and remain fixed/non-investable."
+        f"Investment snapshot capacity exception: other assets use the {baseline_year} "
+        f"brownfield baseline; these use {target_year} capacities and remain fixed/non-investable "
+        f"({detail})."
     )
     return combined
 
@@ -175,7 +196,7 @@ def assemble():
             timings, "previous-horizon capacities", capmod.collect_capacities,
             None, capacity_year)
         cap = _with_previous_baseline(current_cap, previous_cap, capacity_year)
-        cap = _use_target_year_hydro(cap, current_cap, YEAR, capacity_year)
+        cap = _use_target_year_fixed(cap, current_cap, YEAR, capacity_year)
     else:
         cap = current_cap
     # Drop VRE assets with NO PECD profile in ANY horizon (else Tulipa runs them at 100% = phantom

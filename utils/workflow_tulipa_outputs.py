@@ -9,9 +9,9 @@ import matplotlib.pyplot as plt
 # Make sure the default outputs folder and input folder are correlated (i.e. the inputs are the ones used to get the Tulipa results of the outputs folder analysed):
 DEFAULT_OUTPUTS_FOLDER = os.getenv(
     "TULIPA_OUTPUTS_FOLDER",
-    str(Path("tulipa_output") / "Updated_tulipa_version_2040"/ "tulipa_output_prices_north_sea_2026_de_fixed_investment"),
+    str(Path("tulipa_output") / "tulipa_output_prices_north_sea_2026_2050de_fixed_investment"),
 )
-DEFAULT_INPUT_FOLDER = os.getenv("TULIPA_INPUT_FOLDER", "tulipa_output/Updated_tulipa_version_2040/tulipa_input_north_sea_2026_de")
+DEFAULT_INPUT_FOLDER = os.getenv("TULIPA_INPUT_FOLDER", "tulipa_output/tulipa_output_prices_north_sea_2026_2050de_fixed_investment/tulipa_input_north_sea_2026_2050_de")
 
 # Functions for reading Tulipa output files and resolving paths -----------------------------------------------------------------------------------------------------
 def _resolve_outputs_folder(outputs_folder: str | os.PathLike[str]) -> Path:
@@ -1038,6 +1038,71 @@ def total_var_flows_per_node(
                     result.sort_values(["Node","Total_Flow"], ascending=[True,False]).to_excel(writer, sheet_name="All nodes", index=False)
 
     print(f"Export completed: {output_filename}")
+    return result
+
+
+def summarize_hydrogen_consumption_by_country(
+    input_filename: str = "var_flow.csv",
+    output_filename: str | None = None,
+    outputs_folder: str = DEFAULT_OUTPUTS_FOLDER,
+    export_excel: bool = False,
+    zero_tolerance: float = 1e-6,
+) -> pd.DataFrame:
+    """
+    Hydrogen use per hydrogen node (assets containing '_H_Demand'), in MWh.
+
+    use_type:
+      - 'asset': flows from the H2 node to consuming assets (H2 power plants, storage charge, boilers, synthesis)
+      - 'export': flows from the H2 node to another country's H2 node (signed: negative means a net import)
+      - 'zone transfer': flow from a country's H2 Zone 2 node to its H2 Zone 1 node (e.g. DEh2 -> DEh2Z1)
+      - 'native demand': inflows minus outflows of the H2 node, i.e. the node's own (exogenous) demand
+    """
+    outflows = total_var_flows_per_node(
+        input_filename, outputs_folder, drop_zero=False, from_asset_contains="_H_Demand",
+    )
+    inflows = total_var_flows_per_node(
+        input_filename, outputs_folder, drop_zero=False, to_asset_contains="_H_Demand",
+    )
+
+    outflows = outflows[["from_asset", "to_asset", "Total_Flow"]].copy()
+    outflows["use_type"] = "asset"
+    outflows.loc[outflows["to_asset"].str.contains("_H_Demand", regex=False), "use_type"] = "export"
+
+    from_zone = outflows["from_asset"].str.split("_").str[0]
+    to_zone = outflows["to_asset"].str.split("_").str[0]
+    same_country = (outflows["use_type"] == "export") & (from_zone.str[:2] == to_zone.str[:2])
+    z1_to_z2 = same_country & from_zone.str.endswith("Z1") & ~to_zone.str.endswith("Z1")
+    # Report every transfer from the Zone 2 side, flipping links that are stored Z1 -> Z2.
+    outflows.loc[z1_to_z2, ["from_asset", "to_asset"]] = outflows.loc[z1_to_z2, ["to_asset", "from_asset"]].values
+    outflows.loc[z1_to_z2, "Total_Flow"] *= -1
+    outflows.loc[same_country & (from_zone.str.endswith("Z1") | to_zone.str.endswith("Z1")), "use_type"] = "zone transfer"
+
+    hubs = pd.concat([outflows["from_asset"], inflows["to_asset"]]).unique()
+    balance = (
+        inflows.groupby("to_asset")["Total_Flow"].sum().reindex(hubs, fill_value=0.0)
+        - outflows.groupby("from_asset")["Total_Flow"].sum().reindex(hubs, fill_value=0.0)
+    )
+    native = pd.DataFrame({
+        "from_asset": balance.index,
+        "to_asset": balance.index,
+        "Total_Flow": balance.values,
+        "use_type": "native demand",
+    })
+
+    summary = pd.concat([native, outflows], ignore_index=True).rename(columns={"Total_Flow": "total_consumption"})
+    summary = summary[summary["total_consumption"].abs() > zero_tolerance]
+    summary.insert(0, "country", summary["from_asset"].str.split("_").str[0])
+    summary.insert(1, "h2_zone", summary["country"].str.endswith("Z1").map({True: "H2 Zone 1", False: "H2 Zone 2"}))
+    summary = summary.sort_values(["country", "use_type", "total_consumption"], ascending=[True, False, False])
+    summary = summary.reset_index(drop=True)
+
+    if export_excel:
+        if output_filename is None:
+            raise ValueError("output_filename must be provided when export_excel=True")
+        with pd.ExcelWriter(_resolve_report_path(outputs_folder, output_filename), engine="xlsxwriter") as writer:
+            summary.to_excel(writer, index=False, sheet_name="Hydrogen_Consumption")
+
+    return summary
 
 # Demand validation function
 def validate_demand_consistency(
@@ -1266,6 +1331,11 @@ def main() -> None:
 
     summarize_hydrogen_production_by_country(
         output_filename="hydrogen_production.xlsx",
+        outputs_folder=DEFAULT_OUTPUTS_FOLDER,
+        export_excel=True,
+    )
+    summarize_hydrogen_consumption_by_country(
+        output_filename="hydrogen_consumption.xlsx",
         outputs_folder=DEFAULT_OUTPUTS_FOLDER,
         export_excel=True,
     )

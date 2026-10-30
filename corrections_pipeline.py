@@ -8,7 +8,6 @@ solved in the review (review/experiments/<ID>/CHANGES.md); the review's regressi
   refine_hubs            [M2 refinement]  hub electrolysers on their hub bus; cable-less hubs as own buses
   outage_profiles        [M1 / M1s]       availability profile per PEMMDB Thermal asset, flat or seasonal
   storage_charge_cost    [D1]             cost on every consumer -> storage charging flow
-  to_tulipa_023          (export)         TulipaEnergyModel 0.23 input schema
 """
 from __future__ import annotations
 
@@ -288,50 +287,3 @@ def storage_charge_cost(frames: dict, cost: float) -> None:
     config.note_approximation(
         f"Storage charging cost (review D1, diagnostic tie-breaker): {cost} EUR/MWh on {int(sel.sum())} charging flows; "
         "removes same-hour charging and discharging at zero price, prices unchanged.")
-
-
-# ------------------------------------------------------------------------------------------ export, Tulipa 0.23
-def to_tulipa_023(frames: dict) -> dict:
-    """Frames already aligned to the 0.22 contract -> TulipaEnergyModel 0.23 input schema (the package's own migration
-    rules, utils/scripts/migrate-*.py of 0.23.2). Only one value changes meaning: initial_storage_level MWh -> p.u."""
-    out = dict(frames)
-    a = out["asset"].copy()
-    vals = set(a["is_seasonal"].dropna().astype(str).str.lower())
-    if not vals <= {"false", ""}:
-        raise SystemExit(f"TULIPA_INPUT_SCHEMA 0.23: is_seasonal must be false everywhere, found {vals} — STOP.")
-    if a["unit_commitment"].dropna().astype(str).str.startswith("3var").any():
-        raise SystemExit("TULIPA_INPUT_SCHEMA 0.23: '3var' unit commitment needs minimum up/down times — STOP.")
-    a = a.drop(columns=["is_seasonal"])
-    a["use_inter_period_constraints"] = "false"
-    a["inter_period_storage_level_bounds"] = "inter_period_only"
-    a["minimum_up_time"] = 1
-    a["minimum_down_time"] = 1
-    out["asset"] = a
-    c = out["asset_commission"].rename(columns={"investment_limit": "investment_max_limit",
-                                                "investment_limit_storage_energy": "investment_max_limit_storage_energy"})
-    c["investment_min_limit"] = 0.0
-    c["investment_min_limit_storage_energy"] = 0.0
-    out["asset_commission"] = c
-    fc = out["flow_commission"].rename(columns={"investment_limit": "investment_max_limit"})
-    fc["investment_min_limit"] = 0.0
-    fc["storage_coefficient"] = 1.0
-    out["flow_commission"] = fc
-    m = out["asset_milestone"].copy()
-    b = out["asset_both"]
-    units = b.groupby(["asset", "milestone_year"]).initial_storage_units.sum()
-    decom = b.assign(d=b.decommissionable.astype(str).str.lower() == "true").groupby(["asset", "milestone_year"]).d.any()
-    cap = a.set_index("asset").capacity_storage_energy.astype(float)
-    lvl = pd.to_numeric(m["initial_storage_level"], errors="coerce")
-    for i in m.index[lvl.notna() & (lvl != 0)]:
-        k = (m.at[i, "asset"], m.at[i, "milestone_year"])
-        if str(m.at[i, "investable"]).lower() == "true" or bool(decom.get(k, False)):
-            raise SystemExit(f"TULIPA_INPUT_SCHEMA 0.23: {k} storage capacity depends on decisions — STOP.")
-        e = float(cap[k[0]]) * float(units.get(k, 0.0))
-        pu = float(lvl[i]) / e if e > 0 else np.inf
-        if not 0 <= pu <= 1:
-            raise SystemExit(f"TULIPA_INPUT_SCHEMA 0.23: {k} initial level {lvl[i]} MWh is {pu} of {e} MWh — STOP.")
-        m.at[i, "initial_storage_level"] = pu
-    m["min_available_units"] = np.nan
-    m["max_available_units"] = np.nan
-    out["asset_milestone"] = m
-    return out

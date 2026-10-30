@@ -5,7 +5,8 @@ using TulipaClustering
 using TulipaIO
 using Xpress
 import MathOptInterface as ME
-using JuMP; value
+using JuMP;
+value
 
 include("functions.jl") # Fixes the variables from the solution of the first run of the model, to be used in the second run of the model with fixed investment variables.
 
@@ -13,9 +14,10 @@ include("functions.jl") # Fixes the variables from the solution of the first run
 con = DBInterface.connect(DuckDB.DB)
 
 # Define the input and output directories for the Tulipa model:
-input_dir = "tulipa_input_north_sea_2026_de"
-output_dir = "tulipa_output_north_sea_2026_de"
-output_dir_fix = "tulipa_output_prices_north_sea_2026_de_fixed_investment"
+input_dir = get(ENV, "TULIPA_INPUT_DIR", "tulipa_input_north_sea_2026_obz_C3")
+output_dir = get(ENV, "TULIPA_OUTPUT_DIR", "tulipa_output_north_sea_2026_obz_C3")
+output_dir_fix = get(ENV, "TULIPA_FIXED_OUTPUT_DIR",
+    "tulipa_output_prices_north_sea_2026_obz_C3_fixed_investment")
 
 # if output_dir does not exist, create it
 if !isdir(output_dir)
@@ -37,7 +39,7 @@ TEM.populate_with_defaults!(con)
 optimizer_parameters = Dict("CROSSOVER" => 0, "DEFAULTALG" => 4, "logfile" => "Xpress_log.log", "MAXTIME" => 14400)
 
 # Solve the model...
-energy_problem = TEM.run_scenario(con; output_folder=output_dir,optimizer=Xpress.Optimizer, optimizer_parameters=optimizer_parameters)
+energy_problem = TEM.run_scenario(con; output_folder=output_dir, optimizer=Xpress.Optimizer, optimizer_parameters=optimizer_parameters)
 if JuMP.termination_status(energy_problem.model) == MOI.INFEASIBLE
     JuMP.compute_conflict!(energy_problem.model)
     iis_model, reference_map = JuMP.copy_conflict(energy_problem.model)
@@ -48,7 +50,7 @@ end
 vars_to_fix = [:assets_investment, :assets_investment_energy, :flows_investment, :assets_decommission]
 
 # 1. Read all solution values first, before any variable is fixed
-solution_values = Dict{Symbol, Any}()
+solution_values = Dict{Symbol,Any}()
 for var_symbol in vars_to_fix
     solution_values[var_symbol] = JuMP.value(energy_problem.variables[var_symbol].container)
 end
@@ -58,12 +60,12 @@ for var_symbol in vars_to_fix
     var_to_fix = energy_problem.variables[var_symbol].container
     val_to_fix = solution_values[var_symbol]
     for (v, val) in zip(var_to_fix, val_to_fix)
-        JuMP.fix(v, val; force = true)
+        JuMP.fix(v, val; force=true)
     end
 end
 
 #Update optimizer parameters for the fixed investment model:
-JuMP.set_optimizer_attributes(energy_problem.model, "CROSSOVER"=> 1, "DEFAULTALG" => 4, "logfile" => "Xpress_log_fixed_inv.log" )
+JuMP.set_optimizer_attributes(energy_problem.model, "CROSSOVER" => 1, "DEFAULTALG" => 4, "logfile" => "Xpress_log_fixed_inv.log")
 
 TEM.solve_model!(energy_problem)
 TEM.save_solution!(energy_problem)

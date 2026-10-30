@@ -165,7 +165,7 @@ def build_hydro_profiles(cap_df, year=None):
     """Return (assets_profiles rows, profiles_rep_periods rows, milestone_updates dict).
 
     milestone_updates: {asset: {storage_inflows, max_energy_timeframe_partition,
-    initial_storage_level (MWh, where a Hydro Constraints file provides week-1 MAX_RES)}}.
+    initial_storage_level (p.u., where a Hydro Constraints file provides week-1 MAX_RES)}}.
     """
     year = year or config.SELECTED_YEAR
     if "hydro" not in cap_df.columns:
@@ -299,12 +299,10 @@ def build_hydro_profiles(cap_df, year=None):
                                     value=round(float(v), 9)))
             milestone[asset] = dict(storage_inflows=round(annual_mwh, 3),
                                     max_energy_timeframe_partition=round(annual_mwh, 3))
-            # initial storage level: week-1 level fraction (config.HYDRO_INITIAL_LEVEL_RULE)
-            # x reservoir MWh — data-sourced from the Hydro Constraints file, never invented.
-            sto_mwh = float(r.get("capacity_storage_mwh") or 0.0)
+            # Tulipa 0.23.2 stores initial_storage_level as a fraction of storage energy.
             frac = _initial_level_frac(node, code, year)
-            if frac is not None and sto_mwh > 0:
-                milestone[asset]["initial_storage_level"] = round(frac * sto_mwh, 3)
+            if frac is not None:
+                milestone[asset]["initial_storage_level"] = round(frac, 6)
                 seeded.append(f"{asset}={frac:.2f}")
             # weekly MIN_RES/MAX_RES -> Tulipa min_storage_level / max_storage_level profiles
             # (p.u. of reservoir energy capacity, same units as the file). Only emitted where

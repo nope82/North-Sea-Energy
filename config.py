@@ -13,8 +13,16 @@ REPO = Path(__file__).resolve().parent
 # Default is the Windows OneDrive location; override on another machine by setting
 # the TYNDP_DATA_2026 environment variable (does not change this default path).
 DATA_2026 = Path(os.environ.get(
-    "TYNDP_DATA_2026",
-    r"C:\Users\hernandezsernar\OneDrive - TNO\Documents\Models\Tulipa\Tulip 2026\TYNDP 2026"))
+    "TYNDP_DATA_2026", 
+    str(REPO / "DATA_2026")))
+DATA_2024 = Path(os.environ.get(
+    "TYNDP_DATA_2024", 
+    str(REPO / "DATA_2024")))
+TYNDP2024_SUPPLY_INPUTS = Path(os.environ.get(
+    "TYNDP2024_SUPPLY_INPUTS",
+    str(DATA_2024 / "20231103 - Final Supply Inputs for TYNDP 2024 Scenarios.xlsx")))
+
+
 
 # Sub-trees (the doubled folder names are how the archive unpacked)
 PEMMDB_DIR   = DATA_2026 / "PEMMDB_2.X" / "PEMMDB_2.X"
@@ -33,19 +41,47 @@ EV_FLEX_SHARE = DATA_2026 / "Electric-Vehicle" / "Electric-Vehicle" / "EV_FLEX_S
 if not EV_FLEX_SHARE.exists() and (DEMAND_DIR / "EV_FLEX_SHARE.xlsx").exists():
     EV_FLEX_SHARE = DEMAND_DIR / "EV_FLEX_SHARE.xlsx"
 
-TEMPLATE_JSON = REPO / "input-schemas2.json"
+TEMPLATE_JSON = REPO / "input-schemas-0.23.2.json"
 OUTPUT_DIR    = REPO / "tulipa_input_north_sea_2026"
 INTERMEDIATE_DIR = REPO / "intermediate_2026"
 
 # ---------------------------------------------------------------- binding decisions
 SCENARIO = "NationalTrends"     # PEMMDB filename token (capacities are NT+ in ALL variants, by design)
 SCENARIO_PRICE_KEY = "NT"       # sheet/column key used in price & CO2 workbooks (overridden below)
-SELECTED_YEAR = 2040            # 2030 | 2035 | 2040 | 2050 (Phase-0 inventory: all four COMPLETE for NT)
+SELECTED_YEAR = 2050            # 2030 | 2035 | 2040 | 2050 (Phase-0 inventory: all four COMPLETE for NT)
 # Optional override for scripted year sweeps (env var TYNDP_YEAR), same validation:
 SELECTED_YEAR = int(os.environ.get("TYNDP_YEAR", SELECTED_YEAR))
 if SELECTED_YEAR not in (2030, 2035, 2040, 2050):
     raise SystemExit(f"config.SELECTED_YEAR={SELECTED_YEAR} is not a TYNDP horizon. "
                      "Allowed: 2030, 2035, 2040, 2050 (per the data on disk).")
+
+# TYNDP2024 pathway used for scenario-specific investment ceilings in TRAJECTORY.xlsx.
+# Rows marked "All" remain common to both pathways. Override scripted runs with
+# TYNDP2024_PATHWAY=DE or TYNDP2024_PATHWAY=GA.
+TYNDP2024_PATHWAY = os.environ.get("TYNDP2024_PATHWAY", "DE").upper()
+if TYNDP2024_PATHWAY not in {"DE", "GA"}:
+    raise SystemExit("TYNDP2024_PATHWAY must be 'DE' or 'GA'.")
+
+# A snapshot always reads and emits one native TYNDP year. Keeping the run purpose explicit
+# prevents a dispatch run, a brownfield investment run and a greenfield investment run from
+# silently sharing different assumptions under the same configuration.
+MODEL_MODE = os.environ.get("TULIPA_MODEL_MODE", "investment_snapshot")
+_SNAPSHOT_MODES = {"dispatch_snapshot", "investment_snapshot", "greenfield_snapshot"}
+if MODEL_MODE not in _SNAPSHOT_MODES:
+    raise SystemExit(f"TULIPA_MODEL_MODE must be one of {sorted(_SNAPSHOT_MODES)}.")
+
+MILESTONE_YEARS = (SELECTED_YEAR,)
+ENABLE_INVESTMENT = MODEL_MODE != "dispatch_snapshot"
+_PREVIOUS_TYNDP_YEAR = {2035: 2030, 2040: 2035, 2050: 2040}
+GREENFIELD = MODEL_MODE == "greenfield_snapshot" or (
+    MODEL_MODE == "investment_snapshot" and SELECTED_YEAR == 2030)
+EXISTING_CAPACITY_YEAR = (
+    _PREVIOUS_TYNDP_YEAR[SELECTED_YEAR]
+    if MODEL_MODE == "investment_snapshot" and SELECTED_YEAR > 2030
+    else SELECTED_YEAR)
+# Thermal fuel categories, like hydro and DSR, use target-year capacity instead of the
+# previous-horizon baseline. Biofuel splits follow their host-fuel category.
+TARGET_YEAR_CAPACITY_FUELS = {"nuclear", "hard coal", "lignite"}
 
 # ---------------------------------------------------------------- TYNDP scenario selector
 # One selector for the TYNDP scenario the pipeline reads (Phase-1 diff report, 2026-07-09):
@@ -98,7 +134,9 @@ TYNDP_SCENARIO_NOTE = (
 # every CSV self-identifies by path. Examples: NT-2030 -> ..._2030 ; HEV-2040 -> ..._hev ;
 # HEV-2035 radial -> ..._2035_hev ; NT-2040 hub -> ..._obz.
 _year_suffix = "" if SELECTED_YEAR == 2040 else f"_{SELECTED_YEAR}"
-OUTPUT_DIR = REPO / ("tulipa_input_north_sea_2026" + _year_suffix + _scen_suffix)
+_mode_suffix = {"dispatch_snapshot": "_dispatch", "investment_snapshot": "",
+                "greenfield_snapshot": "_greenfield"}[MODEL_MODE]
+OUTPUT_DIR = REPO / ("tulipa_input_north_sea_2026" + _year_suffix + _scen_suffix + _mode_suffix)
 
 # ---------------------------------------------------------------- perimeter (switchable)
 # PERIMETER selects the modelled footprint. "north_sea" reproduces the original 7-node build
@@ -198,8 +236,8 @@ GJ_PER_MWH = 3.6                  # 1 MWh = 3.6 GJ  (heat-rate / fuel-price unit
 # investment machinery below stays wired and is re-enabled by flipping this back to True and
 # populating INVESTABLE_TECHS. Guardrail G10 refuses the contradictory state
 # (ENABLE_INVESTMENT=True with an empty INVESTABLE_TECHS), which is what HEAD carried.
-ENABLE_INVESTMENT = True
 INVESTMENT_COSTS_CSV = REPO / "costs_harmonised.csv"
+ENABLE_TYNDP2024_SUPPLY_LIMITS = True
 # Nuclear build cap per node per snapshot (MW of NEW capacity that could exist by the
 # target year, counted from ~2026): 2 EPR-class units by 2035, doubling per further
 # ~5y horizon. FR historically sustained ~3 units/yr -> factor 2. LOW-confidence
@@ -223,9 +261,20 @@ GREENFIELD_GAS_NODES = ["NL00"]
 # costs_harmonised.csv — regenerate via extract_technology_costs.py (its
 # CANDIDATES table defines cost source, discount rate and lifetimes per stem).
 #
-# BASE VERSION SHIPS WITH NOTHING SELECTED: the build is then a pure dispatch
-# model (identical to ENABLE_INVESTMENT=False, except the provenance stamp).
-INVESTABLE_TECHS: list = ["Gas_CCGT_new", "Gas_OCGT_new"]
+# The supported investment menu. Nuclear remains fixed at target-year capacity when the
+# snapshot baseline is from an earlier horizon.
+INVESTABLE_TECHS: list = ["H2_Storage_Daily", "H2_Storage_Monthly", "Electrolyser",
+                          "Battery_Storage_4h", "Steam_methane_reformer",
+                          "Steam_methane_reformer_CCS", "Wind_Onshore",
+                          "Wind_Offshore", "Solar_Photovoltaic", "Solar_Rooftop", "Nuclear",
+                          "Gas_CCGT_new", "Gas_OCGT_new", "Gas_CCGT_CCS",
+                          "Hydrogen_CCGT", "Hydrogen_OCGT"]
+if EXISTING_CAPACITY_YEAR != SELECTED_YEAR:
+    INVESTABLE_TECHS = [technology for technology in INVESTABLE_TECHS
+                        if technology != "Nuclear"]
+if EXISTING_CAPACITY_YEAR != SELECTED_YEAR:
+    INVESTABLE_TECHS = [technology for technology in INVESTABLE_TECHS
+                        if technology != "Nuclear"]
 
 # Preset 1 — the RES-value study set (all readiness gates signed):
 # INVESTABLE_TECHS = ["Gas_CCGT_new", "Gas_OCGT_new", "Nuclear"]
@@ -235,14 +284,25 @@ INVESTABLE_TECHS: list = ["Gas_CCGT_new", "Gas_OCGT_new"]
 #                     "Wind_Onshore", "Solar_Photovoltaic", "Solar_Rooftop",
 #                     "Wind_Offshore"]
 #
-# NOT SUPPORTED as investable in this version: Battery_Storage / hydro storage /
-# electrolysers. They need the separate investment_cost_storage_energy (EUR/MWh)
-# wiring; making them investable on EUR/MW alone is a ~4x error on a 4h battery.
+# Additional supported options include H2 storage, electrolysers, four-hour batteries,
+# SMR/SMR-CCS, hydrogen turbines, gas CCGT-CCS, nuclear, solar and wind. Hydro remains
+# non-investable because its site-specific potential and inflow data are not represented.
 
 # Optional per-tech build caps: stem -> {year: MW per node per snapshot}, with
 # per-node multipliers. Stems without an entry are UNCAPPED (watch sweep check V6).
 INVESTMENT_LIMITS_MW = {"Nuclear": NUCLEAR_INVESTMENT_LIMIT_MW}
 INVESTMENT_LIMIT_NODE_FACTOR = {"Nuclear": NUCLEAR_LIMIT_NODE_FACTOR}
+H2_STORAGE_INVESTMENT_COSTS = {
+    2030: {"energy_capex_eur_per_mwh": 2000.0},
+    2035: {"energy_capex_eur_per_mwh": 1750.0},
+    2040: {"energy_capex_eur_per_mwh": 1500.0},
+    2045: {"energy_capex_eur_per_mwh": 1350.0},
+    2050: {"energy_capex_eur_per_mwh": 1200.0},
+}
+H2_STORAGE_FIXED_OPEX_SHARE = 0.02
+H2_STORAGE_DISCOUNT_RATE = 0.07
+H2_STORAGE_ECONOMIC_LIFETIME_Y = 40
+H2_STORAGE_TECHNICAL_LIFETIME_Y = 40
 ENABLE_HEAT_HHP = True            # Register: include HHPs (two heat nodes/country)
 ENABLE_DSR = True                 # Register: DSR as priced producer
 # PEMMDB 'Other RES' sheet (Small Biomass/Geothermal/Marine/Waste): must-run-like producer per
@@ -320,7 +380,7 @@ ENABLE_HYDRO_LEVEL_BOUNDS = True
 #   Read as a data artefact rather than a real operating rule, the CEILING is raised to 1.0 so
 #   the pump can fill; the 0.5 floor is kept as published. Decided 2026-08-04.
 HYDRO_LEVEL_OVERRIDES = {("CH00", "HOL"): {"MAX_RES": 1.0}}
-# Tulipa's is_seasonal=True routes a storage asset to the INTER-PERIOD level variable, which is
+# Tulipa's use_inter_period_constraints=True routes a storage asset to the INTER-PERIOD level variable, which is
 # indexed by timeframe periods — it drops the hourly level variable entirely. That is only
 # meaningful with a MULTI-period timeframe. This build ships ONE annual period (timeframe-data =
 # <year>,8760,1), so a seasonal asset gets a single level variable for the whole year and no
@@ -399,8 +459,7 @@ ENS_PRICE_EUR_PER_MWH = 5000.0
 # From the 2026-10 price-formation review (review/PHASE4_REPORT.md, review/experiments/LOG.md). Each switch
 # below holds the shipped (pre-review) value; the named set in CORRECTIONS is applied on top of them.
 # DEFAULT SET = "C3" (user decision 2026-10-14): both bug fixes, offshore hubs on their own cables, nuclear
-# must-run, seasonal outages, storage charging tie-breaker. "baseline" with TULIPA_INPUT_SCHEMA="0.22"
-# reproduces the shipped input folders exactly. Choose a set with TYNDP_CORRECTIONS (environment) or
+# must-run, seasonal outages, storage charging tie-breaker. Choose a set with TYNDP_CORRECTIONS (environment) or
 # CORRECTIONS (here); the sets are the ones solved in the review. Codes in brackets are the review's IDs.
 #
 # [X1] Poland's NTCs sit on two virtual market buses in ReferenceGrid_Electricity (PL00E export side,
@@ -445,9 +504,8 @@ STORAGE_CHARGE_COST_EUR_MWH = 0.0
 # [M6] price of unserved hydrogen; None = ENS_PRICE_EUR_PER_MWH. 3000 is INFERRED (highest hydrogen
 #      price in the TYNDP dashboard), not published.
 H2_ENS_PRICE_EUR_PER_MWH = None
-# Input schema of the TulipaEnergyModel version that will read the folder: "0.22" | "0.23".
-# Default "0.23": the solver machine runs TulipaEnergyModel 0.23 since 2026-10-14.
-TULIPA_INPUT_SCHEMA = os.environ.get("TULIPA_INPUT_SCHEMA", "0.23")
+# The exported CSV contract is directly TulipaEnergyModel 0.23.2.
+TULIPA_INPUT_SCHEMA = "0.23.2"
 
 CORRECTION_SETS = {
     "baseline": {},
@@ -482,8 +540,6 @@ def apply_corrections(name: str | None = None) -> None:
         OUTPUT_DIR = OUTPUT_DIR.with_name(OUTPUT_DIR.name + "_" + CORRECTIONS)
     if OUTAGE_DERATING not in ("none", "flat", "seasonal"):
         raise SystemExit(f"config.OUTAGE_DERATING='{OUTAGE_DERATING}' unknown")
-    if TULIPA_INPUT_SCHEMA not in ("0.22", "0.23"):
-        raise SystemExit(f"config.TULIPA_INPUT_SCHEMA='{TULIPA_INPUT_SCHEMA}' unknown")
     if ENABLE_HUB_REFINEMENT and OFFSHORE_HUB_MODE != "hub":
         raise SystemExit("ENABLE_HUB_REFINEMENT needs OFFSHORE_HUB_MODE = 'hub'")
 

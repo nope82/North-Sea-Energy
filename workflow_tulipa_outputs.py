@@ -9,9 +9,13 @@ import matplotlib.pyplot as plt
 # Make sure the default outputs folder and input folder are correlated (i.e. the inputs are the ones used to get the Tulipa results of the outputs folder analysed):
 DEFAULT_OUTPUTS_FOLDER = os.getenv(
     "TULIPA_OUTPUTS_FOLDER",
-    str(Path("tulipa_output") / "tulipa_output_prices_2040_fix_inv"),
+    os.getenv("TULIPA_FIXED_OUTPUT_DIR",
+              "tulipa_output_prices_north_sea_2026_obz_C3_fixed_investment"),
 )
-DEFAULT_INPUT_FOLDER = os.getenv("TULIPA_INPUT_FOLDER", "tulipa_input_north_sea_2026_de")
+DEFAULT_INPUT_FOLDER = os.getenv(
+    "TULIPA_INPUT_FOLDER",
+    os.getenv("TULIPA_INPUT_DIR", "tulipa_input_north_sea_2026_obz_C3"),
+)
 
 # Functions for reading Tulipa output files and resolving paths -----------------------------------------------------------------------------------------------------
 def _resolve_outputs_folder(outputs_folder: str | os.PathLike[str]) -> Path:

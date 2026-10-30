@@ -4,10 +4,9 @@ The 2026-10 price-formation review (`review/PHASE4_REPORT.md`) found bugs and mi
 tested each fix as an edit of finished input folders. This branch moves those fixes into the pipeline as
 switches in `config.py`, so every year and every scenario variant is built the same way.
 
-**Defaults (decided 2026-10-14): correction set `C3`, TulipaEnergyModel 0.23 input schema.** The individual
-switches keep the shipped values; the set named in `CORRECTIONS` is applied on top. Set
-`TYNDP_CORRECTIONS=baseline TULIPA_INPUT_SCHEMA=0.22` to reproduce the shipped baseline input folders exactly
-(tested for 2035 and 2040).
+**Defaults (decided 2026-10-14): correction set `C3`, TulipaEnergyModel 0.23.2 input schema.** The individual
+switches keep the shipped values; the set named in `CORRECTIONS` is applied on top. The pipeline
+writes the v0.23.2 contract directly; there is no 0.22 export mode or conversion step.
 
 ## Switches
 
@@ -20,7 +19,7 @@ switches keep the shipped values; the set named in `CORRECTIONS` is applied on t
 | `OUTAGE_DERATING`, `OUTAGE_WINTER_MONTHS` | M1, M1s | Availability profile on every PEMMDB Thermal asset from its forced-outage rate and planned-outage days: "flat", or "seasonal" with the PEMMDB winter share of planned days. Winter is October to March by assumption | "none" ("seasonal") |
 | `STORAGE_CHARGE_COST_EUR_MWH` | D1, diagnostic | Cost on every storage charging flow; 0.01 removes same-hour charging and discharging without moving prices | 0.0 (0.01) |
 | `H2_ENS_PRICE_EUR_PER_MWH` | M6, unclear | Price of unserved hydrogen; None = the electricity VoLL (5,000). 3,000 is inferred from the dashboard, not published | None |
-| `TULIPA_INPUT_SCHEMA` | (export) | "0.23" writes the TulipaEnergyModel 0.23 input schema (renamed investment-limit columns, new columns at their defaults, `initial_storage_level` as a fraction of storage capacity) | default "0.23" |
+| `TEMPLATE_JSON` | (input contract) | Selects `input-schemas-0.23.2.json`; producers populate the v0.23.2 field names and storage-level units directly | fixed to 0.23.2 |
 
 ## Named sets
 
@@ -42,7 +41,7 @@ baseline build.
 ## Building
 
 ```bash
-TYNDP_YEAR=2040 TYNDP_SCENARIO=NT ~/.tulipa_pipeline_venv/bin/python run.py                        # set C3, schema 0.23
+TYNDP_YEAR=2040 TYNDP_SCENARIO=NT ~/.tulipa_pipeline_venv/bin/python run.py                        # set C3, schema 0.23.2
 TYNDP_YEAR=2040 TYNDP_SCENARIO=NT TYNDP_CORRECTIONS=C4 ~/.tulipa_pipeline_venv/bin/python run.py  # must-run sensitivity
 ```
 
@@ -64,7 +63,7 @@ compares every table row by row and every profile hour by hour (order-independen
 | 2040, C3 | `review/experiments/C3_2040/inputs` | identical |
 | 2035, C3 | `review/experiments/C3_2035/inputs` | identical |
 | 2035, C4 | `review/experiments/C4_2035/inputs` | identical |
-| 2040, C4, schema 0.23 | `review/experiments/C4_2040/inputs_tulipa023` (the folder handed over for CPLEX) | identical |
+| 2040, C4, schema 0.23.2 | `review/experiments/C4_2040/inputs_tulipa023` (the folder handed over for CPLEX) | identical |
 
 One fix was needed on the way: the seasonal availability of four Polish thermal units is exactly 0.9108575, a
 rounding tie, and the solved folders used numpy's rounding there; the pipeline now does the same.

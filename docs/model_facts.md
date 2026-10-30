@@ -7,6 +7,10 @@ input folders `Inputs must run/tulipa_input_north_sea_2026_{2030,2035,2040,2050}
 local base-run outputs. Tulipa source = TulipaEnergyModel.jl **v0.22.x** (schema byte-matched;
 see `investment_mechanics.md`).
 
+Historical note: this archaeology report describes the pre-migration v0.22 dispatch inputs.
+Its conclusions and legacy column names are not evidence about the current v0.23.2 investment
+snapshot pipeline.
+
 ---
 
 ## Verdict summary

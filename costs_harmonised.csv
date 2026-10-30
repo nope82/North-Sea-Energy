@@ -7,6 +7,10 @@ Solar_Photovoltaic,2030,380000,2020,465911.4877589454,1.2260828625235405,11647.7
 Solar_Photovoltaic,2035,350000,2020,429129.0018832392,1.2260828625235405,10789.529190207157,40,40,0.04,"Technology data, Generation of Electricity and Distrift Heating",MEDIUM
 Solar_Photovoltaic,2040,320000,2020,392346.51600753295,1.2260828625235405,9931.271186440677,40,40,0.04,"Technology data, Generation of Electricity and Distrift Heating",MEDIUM
 Solar_Photovoltaic,2050,290000,2020,355564.03013182676,1.2260828625235405,9073.0131826742,40,40,0.04,"Technology data, Generation of Electricity and Distrift Heating",MEDIUM
+Battery_Storage_4h,2030,1378267.8062678063,Dollar 2022,1504058.4231824595,1.09126718069058,33685.23118819242,30,30,0.04,Annual Technology Baseline,HIGH
+Battery_Storage_4h,2035,1279578.3475783477,Dollar 2022,1396361.8558345346,1.09126718069058,31087.124044800883,30,30,0.04,Annual Technology Baseline,HIGH
+Battery_Storage_4h,2040,1180907.8822412158,Dollar 2022,1288686.015308655,1.09126718069058,28490.05324251162,30,30,0.04,Annual Technology Baseline,HIGH
+Battery_Storage_4h,2050,983639.1263057931,Dollar 2022,1073413.096180668,1.09126718069058,23297.98432013764,30,30,0.04,Annual Technology Baseline,HIGH
 Wind_Onshore,2030,1146644,2020,1405880.5578154426,1.2260828625235405,20430.218738229756,30,30,0.04,"Technology data, Generation of Electricity and Distrift Heating",HIGH
 Wind_Onshore,2035,1128167,2020,1383226.224764595,1.2260828625235405,20002.315819209038,30,30,0.04,"Technology data, Generation of Electricity and Distrift Heating",HIGH
 Wind_Onshore,2040,1109690,2020,1360571.8917137478,1.2260828625235405,19574.412900188323,30,30,0.04,"Technology data, Generation of Electricity and Distrift Heating",HIGH
@@ -27,3 +31,27 @@ Nuclear,2030,,2024 EUR (chosen directly),8000000,1.0,120000,30,60,0.04,IEA Path 
 Nuclear,2035,,2024 EUR (chosen directly),7250000,1.0,120000,30,60,0.04,IEA Path to a New Era for Nuclear Energy (2025) + European FOAK bracket; pragmatic midpoint,LOW
 Nuclear,2040,,2024 EUR (chosen directly),6500000,1.0,120000,30,60,0.04,IEA Path to a New Era for Nuclear Energy (2025) + European FOAK bracket; pragmatic midpoint,LOW
 Nuclear,2050,,2024 EUR (chosen directly),5500000,1.0,120000,30,60,0.04,IEA Path to a New Era for Nuclear Energy (2025) + European FOAK bracket; pragmatic midpoint,LOW
+Electrolyser,2030,1250000,2022,1489407.9428989749,1.19152635431918,59576.317715959,25,25,0.07,Pathway Databook (NSWPH),MEDIUM
+Electrolyser,2035,1110000,2022,1322594.2532942897,1.19152635431918,52784.61749638925,25,25,0.07,Pathway Databook (NSWPH),MEDIUM
+Electrolyser,2040,965000,2022,1149822.9319170087,1.19152635431918,45992.91727680035,25,25,0.07,Pathway Databook (NSWPH),MEDIUM
+Electrolyser,2050,810000,2022,965136.3469985358,1.19152635431918,38605.45387994143,25,25,0.07,Pathway Databook (NSWPH),MEDIUM
+Steam_methane_reformer,2030,850000,2017 EUR,1083344.8004717908,1.274523294672695,43333.79201887163,25,25,0.04,TYNDP 2024 Additional techno-economic parameters; Eurostat HICP prc_hicp_aind,MEDIUM
+Steam_methane_reformer,2035,850000,2017 EUR,1083344.8004717908,1.274523294672695,43333.79201887163,25,25,0.04,TYNDP 2024 Additional techno-economic parameters; Eurostat HICP prc_hicp_aind,MEDIUM
+Steam_methane_reformer,2040,850000,2017 EUR,1083344.8004717908,1.274523294672695,43333.79201887163,25,25,0.04,TYNDP 2024 Additional techno-economic parameters; Eurostat HICP prc_hicp_aind,MEDIUM
+Steam_methane_reformer,2050,850000,2017 EUR,1083344.8004717908,1.274523294672695,43333.79201887163,25,25,0.04,TYNDP 2024 Additional techno-economic parameters; Eurostat HICP prc_hicp_aind,MEDIUM
+Steam_methane_reformer_CCS,2030,1136450,2017 EUR,1448431.9982307842,1.274523294672695,43333.79201887163,25,25,0.07,TYNDP 2024 SMR base/FOM + ETDataset/ETSource IEA 2017 33.7% CCS uplift at 66.9% capture; SMR FOM reused; Eurostat HICP prc_hicp_aind,LOW
+Steam_methane_reformer_CCS,2035,1136450,2017 EUR,1448431.9982307842,1.274523294672695,43333.79201887163,25,25,0.07,TYNDP 2024 SMR base/FOM + ETDataset/ETSource IEA 2017 33.7% CCS uplift at 66.9% capture; SMR FOM reused; Eurostat HICP prc_hicp_aind,LOW
+Steam_methane_reformer_CCS,2040,1136450,2017 EUR,1448431.9982307842,1.274523294672695,43333.79201887163,25,25,0.07,TYNDP 2024 SMR base/FOM + ETDataset/ETSource IEA 2017 33.7% CCS uplift at 66.9% capture; SMR FOM reused; Eurostat HICP prc_hicp_aind,LOW
+Steam_methane_reformer_CCS,2050,1136450,2017 EUR,1448431.9982307842,1.274523294672695,43333.79201887163,25,25,0.07,TYNDP 2024 SMR base/FOM + ETDataset/ETSource IEA 2017 33.7% CCS uplift at 66.9% capture; SMR FOM reused; Eurostat HICP prc_hicp_aind,LOW
+Gas_CCGT_CCS,2030,,ETSource EUR; price year not declared,1070956.1729878285,1.0,19644.44444444451,30,30,0.07,"ETSource energy_power_combined_cycle_ccs_network_gas_dispatchable (revision bcae7b25, 2026-07-23)",LOW
+Gas_CCGT_CCS,2035,,ETSource EUR; price year not declared,1070956.1729878285,1.0,19644.44444444451,30,30,0.07,"ETSource energy_power_combined_cycle_ccs_network_gas_dispatchable (revision bcae7b25, 2026-07-23)",LOW
+Gas_CCGT_CCS,2040,,ETSource EUR; price year not declared,1070956.1729878285,1.0,19644.44444444451,30,30,0.07,"ETSource energy_power_combined_cycle_ccs_network_gas_dispatchable (revision bcae7b25, 2026-07-23)",LOW
+Gas_CCGT_CCS,2050,,ETSource EUR; price year not declared,1070956.1729878285,1.0,19644.44444444451,30,30,0.07,"ETSource energy_power_combined_cycle_ccs_network_gas_dispatchable (revision bcae7b25, 2026-07-23)",LOW
+Hydrogen_CCGT,2030,882599,2020,1082139.5083804142,1.2260828625235405,36245.46158192091,30,30,0.07,"Technology data, Generation of Electricity and Distrift Heating — ASSUMPTION: Hydrogen_CCGT uses the same plant CAPEX/FOM trajectory as Gas_CCGT_new",MEDIUM
+Hydrogen_CCGT,2035,874624,2020,1072361.497551789,1.2260828625235405,35658.780932203386,30,30,0.07,"Technology data, Generation of Electricity and Distrift Heating — ASSUMPTION: Hydrogen_CCGT uses the same plant CAPEX/FOM trajectory as Gas_CCGT_new",MEDIUM
+Hydrogen_CCGT,2040,866649,2020,1062583.486723164,1.2260828625235405,35072.10028248587,30,30,0.07,"Technology data, Generation of Electricity and Distrift Heating — ASSUMPTION: Hydrogen_CCGT uses the same plant CAPEX/FOM trajectory as Gas_CCGT_new",MEDIUM
+Hydrogen_CCGT,2050,850698,2020,1043026.2389830508,1.2260828625235405,33898.73898305085,30,30,0.07,"Technology data, Generation of Electricity and Distrift Heating — ASSUMPTION: Hydrogen_CCGT uses the same plant CAPEX/FOM trajectory as Gas_CCGT_new",MEDIUM
+Hydrogen_OCGT,2030,467883,2020,573663.3279661017,1.2260828625235405,10098.01845574388,50,50,0.07,"Technology data, Generation of Electricity and Distrift Heating — ASSUMPTION: Hydrogen_OCGT uses the same plant CAPEX/FOM trajectory as Gas_OCGT_new",MEDIUM
+Hydrogen_OCGT,2035,459908,2020,563885.3171374764,1.2260828625235405,9993.188370998118,50,50,0.07,"Technology data, Generation of Electricity and Distrift Heating — ASSUMPTION: Hydrogen_OCGT uses the same plant CAPEX/FOM trajectory as Gas_OCGT_new",MEDIUM
+Hydrogen_OCGT,2040,451933,2020,554107.3063088512,1.2260828625235405,9888.358286252354,50,50,0.07,"Technology data, Generation of Electricity and Distrift Heating — ASSUMPTION: Hydrogen_OCGT uses the same plant CAPEX/FOM trajectory as Gas_OCGT_new",MEDIUM
+Hydrogen_OCGT,2050,435983,2020,534551.2846516008,1.2260828625235405,9677.472033898304,50,50,0.07,"Technology data, Generation of Electricity and Distrift Heating — ASSUMPTION: Hydrogen_OCGT uses the same plant CAPEX/FOM trajectory as Gas_OCGT_new",MEDIUM

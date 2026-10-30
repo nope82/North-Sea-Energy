@@ -41,10 +41,11 @@ def build_flows(cap_df, year, e_demand_nodes, h2_demand_nodes):
         hn = h2_by_country.get(_country(node))
         return f"{hn}_H_Demand_{year}" if hn else None
 
-    def add(frm, to, carrier, conv=1.0):
+    def add(frm, to, carrier, conv=1.0, capacity_coefficient=1.0):
         if frm and to:
             flows.append(dict(from_asset=frm, to_asset=to, carrier=carrier,
                               is_transport=False, capacity=0.0, conversion_coefficient=conv,
+                              capacity_coefficient=capacity_coefficient,
                               commission_year=year, milestone_year=year))
 
     for _, r in cap_df.iterrows():
@@ -63,7 +64,9 @@ def build_flows(cap_df, year, e_demand_nodes, h2_demand_nodes):
                 add(asset, ed, "electricity")              # discharge to grid (all)
             else:
                 hd = h2_demand_for(node)
-                add(hd, asset, "hydrogen"); add(asset, hd, "hydrogen")
+                add(hd, asset, "hydrogen",
+                    capacity_coefficient=float(r.get("charge_capacity_coefficient") or 1.0))
+                add(asset, hd, "hydrogen")
         elif typ == "conversion":
             if "Electrolyser" in asset:           # elec -> H2
                 add(ed, asset, "electricity")

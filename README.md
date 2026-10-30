@@ -1,7 +1,7 @@
 # Tulipa TYNDP 2026 pipeline — snapshot WITH investment (2026-07-19)
 
 Self-contained copy of the Python pipeline that converts TYNDP 2026 ENTSO-E data
-into TulipaEnergyModel v0.22 input CSVs, **with the investment module wired in**
+into TulipaEnergyModel v0.23.2 input CSVs, **with the investment module wired in**
 (gas CCGT/OCGT + capped nuclear investable, costs in real 2024 EUR, r = 4% real,
 VoLL 5000 EUR/MWh). Snapshot taken after all investment-readiness gates were
 signed and the toy validation passed 11/11 (see docs/).
@@ -12,7 +12,7 @@ signed and the toy validation passed 11/11 (see docs/).
   '2.4. Draft Technology costs - TYNDP 2026 Scenarios.xlsx', ...).
   Point the env var `TYNDP_DATA_2026` at it.
 - Python with pandas + openpyxl (the durable venv: `~/.tulipa_pipeline_venv`).
-- The Julia/Tulipa solve is a SEPARATE step (TulipaEnergyModel v0.22.x); this
+- The Julia/Tulipa solve is a SEPARATE step (TulipaEnergyModel v0.23.2); this
   pipeline only builds the input CSV folders.
 
 ## How to build the input folders
@@ -42,16 +42,15 @@ silently charge full capex per year otherwise).
 | guardrails.py | pre-export gates G1..G10 |
 | make_res_sweep_scenarios.py | RES-value sweep scenario generator (NL VRE lever) |
 | dump_emission_factors.py | per-asset EF/efficiency dump for post-processing |
-| input-schemas2.json | Tulipa v0.22 input contract (column schema) |
+| input-schemas-0.23.2.json | Direct Tulipa v0.23.2 input contract (column schema) |
 | mustrun_validated_cells.csv | validated must-run cells (read from next to code) |
 
 ## Choosing what is investable (the colleague knob)
 
-**`config.py: INVESTABLE_TECHS`** is the single decision point. The base version
-ships with **nothing selected** (= pure dispatch model). Two presets are included
-as comments — the signed RES-value study set (gas CCGT/OCGT + capped nuclear)
-and "everything supported" (adds onshore wind, utility + rooftop PV, offshore
-wind). Uncomment one, or list any subset of stems from `costs_harmonised.csv`.
+**`config.py: INVESTABLE_TECHS`** is the single decision point. The default
+investment snapshot selects the supported storage, conversion, renewable and
+generation expansion menu. Nuclear is omitted automatically when its target-year
+fleet is fixed separately from the previous-horizon baseline.
 
 How it works: assets are matched on the name suffix `_{stem}`; `_MR` must-run
 splits and hub-folded offshore assets are never made investable. Costs,
@@ -64,19 +63,20 @@ Caveats baked into the menu (see docs/cost_provenance.md):
   ±40% sensitivity.
 - **Wind_Offshore** — capex excludes the export cable/station system; 30y
   lifetime is a convention, not a workbook value; hub-folded assets stay fixed.
-- **Batteries / storage / electrolysers are NOT supported** as investable in
-  this version: they need the separate EUR/MWh energy-capacity wiring (a ~4x
-  error awaits anyone who fakes it with EUR/MW alone).
+- **Storage and conversion options use technology-specific cost wiring.** H2
+  storage translates energy CAPEX through the source charging duration; batteries,
+  electrolysers, SMR and hydrogen turbines have distinct candidate construction.
+  Hydro remains fixed/non-investable without site-specific build potential.
 
 ## Other user-defined parameters (change -> re-run extractor if needed -> rebuild)
 
 | Parameter | Value | Where |
 |---|---|---|
 | Discount rate (real, "the WACC") | 0.04 | extract_technology_costs.py: DISCOUNT_RATE_REAL |
-| Technology menu (costs, confidence, lifetimes) | 7 stems | extract_technology_costs.py: CANDIDATES |
+| Technology menu (costs, confidence, lifetimes) | 14 producer stems plus H2 storage assumptions | extract_technology_costs.py: CANDIDATES / config.py |
 | Nuclear capex/FOM (external, LOW conf) | 8.0/7.25/6.5/5.5 MEUR/MW; 120 kEUR/MW/a | extract_technology_costs.py: EXTERNAL_TECHS |
 | Investment master switch | True | config.py: ENABLE_INVESTMENT |
-| **Investable selection** | **[] (nothing) — presets in comments** | **config.py: INVESTABLE_TECHS** |
+| **Investable selection** | **Supported expansion menu; nuclear depends on snapshot baseline** | **config.py: INVESTABLE_TECHS** |
 | Per-tech build caps | Nuclear: 1.6/3.2/6.4/12.8 GW per node (FR00 x2); others uncapped | config.py: INVESTMENT_LIMITS_MW / INVESTMENT_LIMIT_NODE_FACTOR |
 | Greenfield gas nodes | ["NL00"] (only acts if a gas stem is selected) | config.py: GREENFIELD_GAS_NODES |
 | VoLL / ENS price | 5000 EUR/MWh | config.py: ENS_PRICE_EUR_PER_MWH |

@@ -38,12 +38,13 @@ def _find_header_row(df, must_have):
 
 
 # ---------------------------------------------------------------- per-sheet extractors
-def extract_thermal(df, node):
+def extract_thermal(df, node, year=None):
     """Thermal dispatchable producers. Header r7: Fuel | Type | Net generating capacity (MW).
 
     Also reads the UC-core columns (located by header TEXT, never position): Number of units,
     Min stable power (% of max), Ramp up/down rate (MW/h). Carried on every row; only used when
     config.ENABLE_UNIT_COMMITMENT is on (orchestrator)."""
+    year = year or config.SELECTED_YEAR
     rows = []
     hdr = _find_header_row(df, ["fuel & plant type", "net generating capacity"])
     if hdr is None:
@@ -143,15 +144,15 @@ def extract_thermal(df, node):
                 alloc = [min(m, U) for m in remaining] if (U and kpi) else [0.0] * 12
                 if U and kpi:
                     remaining = [m - a for m, a in zip(remaining, alloc)]
-                if U and kpi and max(alloc) > 0 and _mustrun_cell_validated(node, kpi):
+                if U and kpi and max(alloc) > 0 and _mustrun_cell_validated(node, kpi, year):
                     rows.extend(_apply_must_run(part, U, alloc, ms, unit_mw,
-                                                cell=(config.SELECTED_YEAR, _mustrun_cc(node), kpi)))
+                                                cell=(year, _mustrun_cc(node), kpi)))
                 else:
                     if U and kpi and max(alloc) > 0:
                         config.note_approximation(
                             f"Must-run SKIPPED for {part['asset']} "
                             f"({sum(alloc) / 12:.1f} avg units/mo): cell "
-                            f"({config.SELECTED_YEAR},{_mustrun_cc(node)},{kpi}) failed the "
+                            f"({year},{_mustrun_cc(node)},{kpi}) failed the "
                             "dashboard reconciliation (hard interpretation would exceed TYNDP's "
                             "own generation) — semantics on the ENTSO-E clarification list.")
                     rows.append(part)
@@ -192,17 +193,18 @@ def _mustrun_cells():
     return _MR_CELLS
 
 
-def _mustrun_cell_validated(node, kpi):
+def _mustrun_cell_validated(node, kpi, year=None):
     """(year, country, kpi) must be in the frozen reconciliation whitelist."""
-    return (config.SELECTED_YEAR, _mustrun_cc(node), kpi) in _mustrun_cells()
+    return (year or config.SELECTED_YEAR, _mustrun_cc(node), kpi) in _mustrun_cells()
 
 
-def _cap_mustrun_floors(df):
+def _cap_mustrun_floors(df, year=None):
     """Review M3c: for whitelist cells with verdict 'CAPPED', scale every floor of the cell by
     s = min(1, dash_twh / annual energy of the cell's hourly floors), so no (country, fuel) cell is forced to
     produce more than TYNDP's own run generates there. dash_twh is the NT+ KPI dashboard generation for the
     build's weather scenario, stored in the whitelist row. Upper bound on must-run where the cap binds."""
-    cells = {k: r for k, r in _mustrun_cells().items() if r["verdict"] == "CAPPED" and k[0] == config.SELECTED_YEAR}
+    year = year or config.SELECTED_YEAR
+    cells = {k: r for k, r in _mustrun_cells().items() if r["verdict"] == "CAPPED" and k[0] == year}
     if not cells or "mr_cell" not in df.columns:
         return df
     notes = []
@@ -834,13 +836,16 @@ SHEET_EXTRACTORS = [
 ]
 
 
-def extract_node(path, node):
+def extract_node(path, node, year=None):
     rows = []
     xl = pd.ExcelFile(path)
     for sheet, fn in SHEET_EXTRACTORS:
         if sheet in xl.sheet_names:
             try:
-                rows += fn(_read(path, sheet), node)
+                if sheet == "Thermal":
+                    rows += fn(_read(path, sheet), node, year=year)
+                else:
+                    rows += fn(_read(path, sheet), node)
             except Exception as e:
                 print(f"  [capacity] {node}/{sheet} extract error: {e}")
     if config.ENABLE_DSR and "DSR" in xl.sheet_names:
@@ -862,12 +867,12 @@ def collect_capacities(nodes=None, year=None) -> pd.DataFrame:
         if not path.exists():
             print(f"  [capacity] MISSING {path.name} — skipping {node}")
             continue
-        all_rows += extract_node(path, node)
+        all_rows += extract_node(path, node, year=year)
     all_rows += extract_offshore_electrolysers(year)
     all_rows += extract_offshore_hubs(year)        # DK offshore hubs folded radially onto DKE1/DKW1
     df = pd.DataFrame(all_rows)
     if getattr(config, "ENABLE_MUST_RUN", False) and "CAPPED" in getattr(config, "MUSTRUN_VERDICTS", ()):
-        df = _cap_mustrun_floors(df)
+        df = _cap_mustrun_floors(df, year=year)
     config.note_assumption(
         "Capacities read from per-node PEMMDB_2.X workbooks (2026); offshore wind folded "
         "radially via the onshore node 'Offshore wind Total' (Register radial default).")

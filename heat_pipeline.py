@@ -244,7 +244,7 @@ def build(year, e_nodes, h2_nodes):
         A.append(dict(asset=asset, type=atype, capacity=float(capacity),
                       capacity_storage_energy=0.0, energy_to_power_ratio=0.0,
                       consumer_balance_sense=sense, investment_method="none",
-                      storage_method_energy="", is_seasonal="false"))
+                      storage_method_energy="", use_inter_period_constraints="false"))
         AB.append(dict(asset=asset, commission_year=year, milestone_year=year,
                        initial_units=(1.0 if (capacity > 0 or atype == "consumer") else 0.0),
                        initial_storage_units=0.0, decommissionable="false"))

@@ -1,7 +1,7 @@
-"""Load the Tulipa output-contract templates from input-schemas.json.
+"""Load and align frames to the configured Tulipa output contract.
 
-input-schemas.json is THE contract: no column outside it. This mirrors the
-2024 functions.load_templates so downstream transforms are reusable as-is.
+The configured schema is canonical: no column outside it, and declared non-null
+defaults are materialized during alignment.
 """
 from __future__ import annotations
 import json
@@ -25,6 +25,11 @@ def load_templates(json_file=None) -> dict[str, pd.DataFrame]:
     for table, cols in spec.items():
         frame = pd.DataFrame({c: pd.Series(dtype=_TYPE_MAP.get(d.get("type"), "object"))
                               for c, d in cols.items()})
+        frame.attrs["schema_defaults"] = {
+            column: definition["default"]
+            for column, definition in cols.items()
+            if definition.get("default") is not None
+        }
         templates[table] = frame
     return templates
 
@@ -42,4 +47,12 @@ def align_to_template(df: pd.DataFrame, template: pd.DataFrame) -> pd.DataFrame:
     if extra:
         print(f"  [schema] WARNING dropping non-contract columns: {extra}")
     out = df.reindex(columns=template.columns)
+    for column, default in template.attrs.get("schema_defaults", {}).items():
+        dtype = template[column].dtype
+        if pd.api.types.is_object_dtype(dtype):
+            values = out[column].astype(object)
+            out[column] = values.where(values.notna(), default)
+        else:
+            values = pd.to_numeric(out[column], errors="coerce").astype(dtype)
+            out[column] = values.fillna(default).astype(dtype)
     return out

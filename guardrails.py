@@ -116,17 +116,41 @@ def check_inputs(frames):
     # after a 310h solve attempt; this check costs seconds and runs pre-solve).
     bad9 = []
     if am is not None and "storage_inflows" in am.columns:
-        cap_of = dict(zip(asset_df["asset"], zip(asset_df["capacity"],
-                                                 asset_df.get("capacity_storage_energy", 0))))
+        asset_both = frames.get("asset_both")
+        initial_power_units = {}
+        initial_storage_units = {}
+        if asset_both is not None and len(asset_both):
+            unit_values = asset_both[["asset", "initial_units", "initial_storage_units"]].copy()
+            for column in ("initial_units", "initial_storage_units"):
+                unit_values[column] = pd.to_numeric(unit_values[column], errors="coerce").fillna(0.0)
+            unit_totals = unit_values.groupby("asset")[["initial_units", "initial_storage_units"]].sum()
+            initial_power_units = unit_totals["initial_units"].to_dict()
+            initial_storage_units = unit_totals["initial_storage_units"].to_dict()
+        cap_of = {}
+        for _, asset_row in asset_df.iterrows():
+            asset = asset_row["asset"]
+            power = pd.to_numeric(asset_row.get("capacity"), errors="coerce")
+            storage = pd.to_numeric(asset_row.get("capacity_storage_energy", 0), errors="coerce")
+            power_units = initial_power_units.get(asset, 1.0)
+            storage_units = initial_storage_units.get(asset, 1.0)
+            cap_of[asset] = (
+                (float(power) if pd.notna(power) else 0.0) * float(power_units),
+                (float(storage) if pd.notna(storage) else 0.0) * float(storage_units),
+            )
         init_of = dict(zip(am["asset"], am.get("initial_storage_level", [None] * len(am))))
         for _, r in am[am["storage_inflows"].fillna(0) > 0].iterrows():
             a = r["asset"]; annual = float(r["storage_inflows"])
+            available = cap_of.get(a, (0.0, 0.0))
+            if available == (0.0, 0.0):
+                bad9.append(f"{a} inflow {annual:,.0f} MWh with zero available storage units")
+                continue
             prof = rp[rp["profile_name"] == f"{a}_inflow"].sort_values("timestep")["value"].to_numpy()
             if not len(prof):
                 continue
-            turb, cap = (float(x or 0) for x in cap_of.get(a, (0, 0)))
-            lvl = float(init_of.get(a) or 0.0)
-            lvl = 0.0 if pd.isna(lvl) else lvl
+            turb, cap = available
+            initial_level_pu = init_of.get(a)
+            lvl = (float(initial_level_pu) * cap
+                   if pd.notna(initial_level_pu) else 0.0)
             over = 0.0
             for v in prof * annual:
                 lvl = max(0.0, lvl + v - turb)

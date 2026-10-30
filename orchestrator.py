@@ -17,11 +17,122 @@ import connectivity_pipeline as conn
 import hydro_pipeline as hyd
 
 YEAR = config.SELECTED_YEAR
+MILESTONE_YEARS = tuple(sorted(set(getattr(config, "MILESTONE_YEARS", (YEAR,)))))
 HOURS = 8760
 
 
 def _b(v):  # boolean -> tulipa lower-case string
     return "true" if v else "false"
+
+
+def _with_previous_baseline(current, previous, baseline_year):
+    current = current.copy()
+    previous = previous.copy()
+    previous["_baseline_zero"] = False
+    current_only = current[~current["asset"].isin(set(previous["asset"]))].copy()
+    current_only["_baseline_zero"] = True
+    combined = pd.concat([previous, current_only], ignore_index=True)
+    config.note_assumption(
+        f"Investment snapshot initial fleet = native TYNDP{baseline_year} capacities; "
+        f"{len(current_only)} selected-year-only assets retained with zero initial units. "
+        "Demand, weather and operating costs use the selected year.")
+    return combined
+
+
+def _target_year_category(capacities):
+    fuels = {fuel.lower() for fuel in getattr(config, "TARGET_YEAR_CAPACITY_FUELS", ())}
+    category = pd.Series(None, index=capacities.index, dtype=object)
+
+    def column(name):
+        return (capacities[name] if name in capacities.columns
+                else pd.Series(None, index=capacities.index, dtype=object))
+
+    fuel = column("fuel").astype(str).str.strip().str.lower()
+    host_fuel = column("host_fuel").astype(str).str.strip().str.lower()
+    category.loc[fuel.isin(fuels)] = fuel[fuel.isin(fuels)]
+    biofuel_host = fuel.eq("biofuel") & host_fuel.isin(fuels)
+    category.loc[biofuel_host] = "biofuel (" + host_fuel[biofuel_host] + " host)"
+    category.loc[column("is_dsr").eq(True)] = "dsr"
+    category.loc[column("hydro").notna()] = "hydro"
+    return category
+
+
+def _use_target_year_fixed(combined, target, target_year, baseline_year):
+    target_categories = _target_year_category(target)
+    target_fixed = target[target_categories.notna()].copy()
+    if target_fixed.empty:
+        return combined
+    target_fixed["_baseline_zero"] = False
+    combined = pd.concat(
+        [combined[_target_year_category(combined).isna()], target_fixed], ignore_index=True)
+    summary = (target_fixed.assign(_category=target_categories[target_categories.notna()])
+               .groupby("_category")["capacity_mw"].agg(["count", "sum"]))
+    detail = "; ".join(
+        f"{category}: {int(row['count'])} assets, {row['sum']:,.0f} MW"
+        for category, row in summary.iterrows())
+    config.note_assumption(
+        f"Investment snapshot capacity exception: other assets use the {baseline_year} "
+        f"brownfield baseline; these use {target_year} capacities and remain fixed/non-investable "
+        f"({detail}).")
+    return combined
+
+
+def _validate_snapshot_scope(frames, base_year, milestone_years):
+    years = tuple(sorted(set(int(year) for year in milestone_years)))
+    if years != (int(base_year),):
+        raise ValueError(
+            f"Snapshot mode requires milestone years [{base_year}], got {list(years)}. "
+            "Multi-year mode must assemble native data for every year; relabelling one "
+            "snapshot is deliberately unsupported.")
+    return frames
+
+
+def _apply_existing_capacity_policy(frames, retained_dispatch_assets=None):
+    """Zero existing generation in greenfield mode, retaining dispatch scaffolding."""
+    if not getattr(config, "GREENFIELD", False):
+        return frames
+
+    assets = frames["asset"]
+    both = frames["asset_both"]
+    asset_types = assets.set_index("asset")["type"]
+    fixed_hydro_storage = set(
+        assets.loc[
+            assets["type"].eq("storage")
+            & assets["asset"].astype(str).str.contains("_Hydro_", regex=False),
+            "asset",
+        ]
+    )
+    retained = (set(asset_types[asset_types.eq("consumer")].index) | {"ens"}
+                | fixed_hydro_storage | set(retained_dispatch_assets or ()))
+    removable = ~both["asset"].isin(retained)
+    both.loc[removable, "initial_units"] = 0.0
+    both.loc[removable, "initial_storage_units"] = 0.0
+
+    removed_storage = set(
+        assets.loc[assets["type"].eq("storage") & ~assets["asset"].isin(retained), "asset"])
+    milestone = frames["asset_milestone"]
+    storage_rows = milestone["asset"].isin(removed_storage)
+    milestone.loc[storage_rows, "storage_inflows"] = 0.0
+    milestone.loc[storage_rows, "initial_storage_level"] = 0.0
+    profile_links = frames["assets_profiles"]
+    removed_inflows = profile_links[
+        profile_links["asset"].isin(removed_storage)
+        & profile_links["profile_type"].eq("inflows")
+    ]
+    if len(removed_inflows):
+        removed_names = set(removed_inflows["profile_name"])
+        frames["assets_profiles"] = profile_links.drop(removed_inflows.index).reset_index(drop=True)
+        still_used = set(frames["assets_profiles"]["profile_name"])
+        orphaned = removed_names - still_used
+        frames["profiles_rep_periods"] = frames["profiles_rep_periods"][
+            ~frames["profiles_rep_periods"]["profile_name"].isin(orphaned)
+        ].reset_index(drop=True)
+
+    config.note_assumption(
+        "GREENFIELD snapshot: existing generation, general conversion and storage units are "
+        "zeroed except fixed hydro storage. Demand, ENS, transport, heat, synthetic-fuel "
+        "dispatch infrastructure and their required profiles remain at snapshot values.")
+    return frames
 
 
 def _stor_eff(r, side):
@@ -47,7 +158,14 @@ def assemble():
                                    "TYNDP scenario = NT (no selector in config)"))
 
     # ---- 1. supply side: capacity + H2 storage + SMR ------------------------
-    cap = capmod.collect_capacities()
+    capacity_year = int(getattr(config, "EXISTING_CAPACITY_YEAR", YEAR))
+    current_cap = capmod.collect_capacities(year=YEAR)
+    if capacity_year != YEAR:
+        previous_cap = capmod.collect_capacities(year=capacity_year)
+        cap = _with_previous_baseline(current_cap, previous_cap, capacity_year)
+        cap = _use_target_year_fixed(cap, current_cap, YEAR, capacity_year)
+    else:
+        cap = current_cap
     # Drop VRE assets with NO PECD profile in ANY horizon (else Tulipa runs them at 100% = phantom
     # always-on, G1). vre.profileless_vre already applies the same-node nearest-year fallback, so a
     # zone missing a file from one horizon only (e.g. IE00 wind absent from 2040) is NOT dropped —
@@ -62,8 +180,15 @@ def assemble():
             f"would be phantom always-on): {_dropless[:6]}{'...' if len(_dropless) > 6 else ''}. "
             f"Dropped MW by country: {_by_cc.to_dict()}. NOT fabricated; affected zones lean on other "
             "generation / imports (watch their ENS).")
-    h2s = h2.extract_h2_storage()
-    smr = h2.extract_smr()
+    current_h2s = h2.extract_h2_storage(YEAR)
+    current_smr = h2.extract_smr(YEAR)
+    if capacity_year != YEAR:
+        h2s = _with_previous_baseline(
+            current_h2s, h2.extract_h2_storage(capacity_year), capacity_year)
+        smr = _with_previous_baseline(
+            current_smr, h2.extract_smr(capacity_year), capacity_year)
+    else:
+        h2s, smr = current_h2s, current_smr
     # Honest flags for scope deferred from this first build
     config.note_approximation(
         "DRES/SRES electrolysers extracted as separate assets but wired to the e-market node "
@@ -160,7 +285,11 @@ def assemble():
 
     # ---- 4. flows: crossborder (transport) + connectivity (non-transport) ---
     e_nodes_all = list(e_nodes) + hub_nodes + virtual_nodes   # hub + virtual buses count as electricity nodes
-    xb_flows = xb.to_flows(YEAR, set(e_nodes_all), set(h2_nodes) | set(h2_transit))
+    xb_flows = xb.to_flows(capacity_year, set(e_nodes_all), set(h2_nodes) | set(h2_transit))
+    if capacity_year != YEAR:
+        for column in ("from_asset", "to_asset"):
+            xb_flows[column] = xb_flows[column].str.replace(
+                f"_Demand_{capacity_year}", f"_Demand_{YEAR}", regex=False)
     e_demand_set = set(e_nodes_all); h2_demand_set = set(h2_nodes)
     conn_flows = pd.DataFrame(conn.build_flows(supply, YEAR, e_demand_set, h2_demand_set))
 
@@ -181,6 +310,9 @@ def assemble():
         # unit size. Missing PEMMDB values leave the field empty (schema default; flagged) — never
         # substituted. OFF -> this block is skipped entirely (byte-identical baseline).
         asset_cap, n_units = capmw, (1.0 if capmw > 0 else 0.0)
+        if r.get("pemmdb_sheet") == "SMR" and capmw > 0:
+            asset_cap, n_units = 1.0, capmw
+        baseline_zero = pd.notna(r.get("_baseline_zero")) and bool(r.get("_baseline_zero"))
         uc_fields = {}
         n_u = pd.to_numeric(r.get("n_units"), errors="coerce")
         if (config.ENABLE_UNIT_COMMITMENT and r.get("pemmdb_sheet") == "Thermal"
@@ -212,6 +344,8 @@ def assemble():
             uc_applied.append(a)
             if "min_operating_point" not in uc_fields or "ramping" not in uc_fields:
                 uc_partial.append(a)
+        if baseline_zero:
+            n_units = 0.0
 
         # must-run sub-assets (pemmdb_sheet 'Thermal(MR)'): hard hourly floor via Tulipa's
         # documented no-UC construct — unit_commitment='none' + min_operating_point > 0.
@@ -224,11 +358,13 @@ def assemble():
                                energy_to_power_ratio=e2p,
                                investment_method="none",
                                storage_method_energy="",
-                               is_seasonal=_b(is_storage and r.get("is_seasonal") is True),
+                               use_inter_period_constraints=_b(
+                                   is_storage and r.get("is_seasonal") is True),
                                **uc_fields, **mr_fields))
         both_rows.append(dict(asset=a, commission_year=YEAR, milestone_year=YEAR,
                               initial_units=n_units,
-                              initial_storage_units=(1.0 if (is_storage and stomwh > 0) else 0.0),
+                              initial_storage_units=(1.0 if (is_storage and stomwh > 0
+                                                             and not baseline_zero) else 0.0),
                               decommissionable=_b(False)))
         ci = cost_by_asset.get(a, {})
         comm_rows.append(dict(asset=a, commission_year=YEAR,
@@ -271,7 +407,7 @@ def assemble():
         asset_rows.append(dict(asset=a, type="consumer", capacity=0.0,
                                capacity_storage_energy=0.0, energy_to_power_ratio=0.0,
                                investment_method="none", storage_method_energy="",
-                               is_seasonal=_b(False)))
+                               use_inter_period_constraints=_b(False)))
         both_rows.append(dict(asset=a, commission_year=YEAR, milestone_year=YEAR,
                               initial_units=1.0, initial_storage_units=0.0,
                               decommissionable=_b(False)))
@@ -288,7 +424,7 @@ def assemble():
         asset_rows.append(dict(asset=a, type="consumer", capacity=0.0,
                                capacity_storage_energy=0.0, energy_to_power_ratio=0.0,
                                investment_method="none", storage_method_energy="",
-                               is_seasonal=_b(False)))
+                               use_inter_period_constraints=_b(False)))
         both_rows.append(dict(asset=a, commission_year=YEAR, milestone_year=YEAR,
                               initial_units=1.0, initial_storage_units=0.0,
                               decommissionable=_b(False)))
@@ -315,7 +451,7 @@ def assemble():
         asset_rows.append(dict(asset=a, type="consumer", capacity=0.0,
                                capacity_storage_energy=0.0, energy_to_power_ratio=0.0,
                                investment_method="none", storage_method_energy="",
-                               is_seasonal=_b(False)))
+                               use_inter_period_constraints=_b(False)))
         both_rows.append(dict(asset=a, commission_year=YEAR, milestone_year=YEAR,
                               initial_units=1.0, initial_storage_units=0.0,
                               decommissionable=_b(False)))
@@ -337,7 +473,7 @@ def assemble():
         asset_rows.append(dict(asset="ens", type="producer", capacity=config.ENS_CAPACITY_MW,
                                capacity_storage_energy=0.0, energy_to_power_ratio=0.0,
                                investment_method="none", storage_method_energy="",
-                               is_seasonal=_b(False)))
+                               use_inter_period_constraints=_b(False)))
         both_rows.append(dict(asset="ens", commission_year=YEAR, milestone_year=YEAR,
                               initial_units=1.0, initial_storage_units=0.0,
                               decommissionable=_b(False)))
@@ -349,12 +485,14 @@ def assemble():
     flow_rows, fboth_rows, fcomm_rows, fmile_rows = [], [], [], []
 
     def add_flow(frm, to, carrier, is_transport, capacity, op=0.0, commodity=0.0,
-                 prod_eff=1.0, conv=1.0, iexp=None, iimp=None):
+                 prod_eff=1.0, conv=1.0, capacity_coefficient=1.0,
+                 iexp=None, iimp=None):
         flow_rows.append(dict(from_asset=frm, to_asset=to, carrier=carrier,
                               is_transport=_b(is_transport),
                               capacity=(float(capacity) if capacity is not None else pd.NA)))
         fcomm_rows.append(dict(from_asset=frm, to_asset=to, commission_year=YEAR,
-                               capacity_coefficient=1.0, conversion_coefficient=float(conv),
+                               capacity_coefficient=float(capacity_coefficient),
+                               conversion_coefficient=float(conv),
                                producer_efficiency=float(prod_eff), investment_cost=0.0, fixed_cost=0.0))
         fmile_rows.append(dict(from_asset=frm, to_asset=to, milestone_year=YEAR,
                                operational_cost=float(op), commodity_price=float(commodity),
@@ -383,7 +521,8 @@ def assemble():
         # #2 non-transport flows carry NO capacity (the asset's own capacity governs); blank it so it
         # can never over-constrain. Transport flows keep their NTC capacity (set in the xb/ENS blocks).
         add_flow(frm, to, r["carrier"], False, None, op=op, commodity=0.0,
-                 prod_eff=prod_eff, conv=float(r.get("conversion_coefficient", 1.0)))
+                 prod_eff=prod_eff, conv=float(r.get("conversion_coefficient", 1.0)),
+                 capacity_coefficient=float(r.get("capacity_coefficient", 1.0)))
 
     # ENS: a transport flow from the single 'ens' producer to EVERY demand node
     # (electricity + hydrogen), priced at VoLL. Guarantees feasibility; 2024 design.
@@ -455,10 +594,13 @@ def assemble():
     # ---- 8b. Endogenous synthetic fuels (ADDITIVE, toggleable) --------------
     # Per-country synthesis draws H2 from the SHARED {cc}h2 nodes -> couples synfuel demand to
     # H2 and electricity prices. EU-level demand + imports per TYNDP NT+. See synfuel_pipeline.
+    retained_dispatch_assets = set()
     synfuel_ctx = None
     if getattr(config, "ENABLE_SYNFUELS", False):
         import synfuel_pipeline as synf
         sframes, synfuel_ctx = synf.build(YEAR, h2_nodes)
+        if "asset" in sframes:
+            retained_dispatch_assets.update(sframes["asset"]["asset"].astype(str))
         for k, sdf in sframes.items():
             if sdf is not None and len(sdf):
                 frames[k] = pd.concat([frames[k], sdf], ignore_index=True)
@@ -470,6 +612,8 @@ def assemble():
     if config.ENABLE_HEAT_HHP:
         import heat_pipeline as heat
         hframes, heat_ctx = heat.build(YEAR, e_nodes, h2_nodes)
+        if "asset" in hframes:
+            retained_dispatch_assets.update(hframes["asset"]["asset"].astype(str))
         for k, hdf in hframes.items():
             if hdf is not None and len(hdf):
                 frames[k] = pd.concat([frames[k], hdf], ignore_index=True)
@@ -477,6 +621,9 @@ def assemble():
     # ---- 8c. Price-formation review corrections (config switches; no-ops at their defaults) ----------
     import corrections_pipeline
     corrections_pipeline.apply(frames, supply, YEAR)
+
+    _validate_snapshot_scope(frames, YEAR, MILESTONE_YEARS)
+    _apply_existing_capacity_policy(frames, retained_dispatch_assets)
 
     # ---- 9. Investment wiring (sweep Gate A; symmetric in base + all arms) ----------
     # Must run LAST so it sees every asset row (incl. heat/synfuel additions). With
@@ -515,6 +662,9 @@ def export(frames):
     (out / "provenance.txt").write_text(
         f"scenario: {getattr(config, 'TYNDP_SCENARIO', 'NT')}\n"
         f"target_year: {config.SELECTED_YEAR}\n"
+        f"existing_capacity_year: {getattr(config, 'EXISTING_CAPACITY_YEAR', config.SELECTED_YEAR)}\n"
+        f"model_mode: {getattr(config, 'MODEL_MODE', 'dispatch_snapshot')}\n"
+        f"greenfield: {getattr(config, 'GREENFIELD', False)}\n"
         f"climate_year: {getattr(config, 'CANONICAL_MODEL', '?')}_{getattr(config, 'CANONICAL_PROJYEAR', '?')} "
         f"(label {getattr(config, 'CANONICAL_WS_LABEL', '?')}, Table-35 weight "
         f"{getattr(config, 'CANONICAL_WEIGHT', '?')})\n"
@@ -529,23 +679,15 @@ def export(frames):
         f"(CCGT/OCGT_new + Nuclear, costs_harmonised.csv, r=0.04 real) | "
         f"voll_eur_mwh: {config.ENS_PRICE_EUR_PER_MWH}\n"
         f"data_folder: {config.DATA_2026}\n"
-        + (f"corrections: {getattr(config, 'CORRECTIONS', 'baseline')} (price-formation review; see config.py) | "
-           f"tulipa_input_schema: {getattr(config, 'TULIPA_INPUT_SCHEMA', '0.22')}\n"
-           if getattr(config, "CORRECTIONS", "baseline") != "baseline" or getattr(config, "TULIPA_INPUT_SCHEMA", "0.22") != "0.22"
-           else "")
+        f"corrections: {getattr(config, 'CORRECTIONS', 'baseline')} (price-formation review)\n"
+        f"tulipa_input_schema: {config.TULIPA_INPUT_SCHEMA}\n"
         + f"built: {datetime.datetime.now().isoformat(timespec='seconds')}\n")
-    schema_name = {"assets_profiles": "assets_profiles", "profiles_rep_periods": "profiles_rep_periods",
-                   "rep_periods_data": "rep_periods_data", "rep_periods_mapping": "rep_periods_mapping",
-                   "timeframe_data": "timeframe_data"}
     aligned = {}
     for table, df in frames.items():
         tkey = table
         if tkey in tmpl:
             df = schema.align_to_template(df, tmpl[tkey])
         aligned[table] = df
-    if getattr(config, "TULIPA_INPUT_SCHEMA", "0.22") == "0.23":
-        import corrections_pipeline
-        aligned = corrections_pipeline.to_tulipa_023(aligned)
     for table, df in aligned.items():
         df.to_csv(out / FILENAME[table], index=False)
     return out

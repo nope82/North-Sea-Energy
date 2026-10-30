@@ -181,7 +181,7 @@ Of the 18, **16 have genuinely time-varying bounds**; three files are degenerate
 
 **Verdict: code edit + generated data** (new profile rows written by the pipeline, not
 hand-authored). Schema already supports it: `assets_profiles.profile_type` accepts
-`min_storage_level`/`max_storage_level` (`input-schemas2.json:379-386`).
+`min_storage_level`/`max_storage_level` (`input-schemas-0.23.2.json`).
 
 ---
 
@@ -227,10 +227,9 @@ This was the biggest open risk in the brief, and the answer is favourable.
    "none in the North Sea scope here" — contradicted by the 5 NO + 4 SE files in use;
    `hydro_pipeline.py:213-217` says "22 reservoir zones" — that is the count with *any*
    constraints file; only 14 have RES columns.
-5. **Patch version not closable from this Mac.** Schema pins Tulipa to the 0.22 line but
-   0.22.0/0.22.1/0.22.2 ship byte-identical `input-schemas.json`. All storage constraints
-   cited are unchanged across those patches, so conclusions hold regardless. The Julia
-   install lives on the Windows machine.
+5. **Historical version note.** This investigation was performed against Tulipa 0.22.2;
+   the active pipeline now targets the 0.23.2 schema directly. Revalidate solver-specific
+   storage behavior against the installed 0.23.2 model before relying on these findings.
 
 ---
 

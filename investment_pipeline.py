@@ -321,30 +321,30 @@ def _ensure_greenfield_gas(
                 raise ValueError(f"[investment] greenfield: {stem} SRMC not uniform: {srmc}")
             frames["asset"] = asset_df = pd.concat([asset_df, pd.DataFrame([dict(
                 asset=new_asset, type="producer", capacity=100.0,
-                unit_commitment="basic", unit_commitment_integer="false",
+                unit_commitment="basic", unit_commitment_integer="False",
                 min_operating_point=round(float(donors["min_operating_point"].median()), 6),
                 max_ramp_up=round(float(donors["max_ramp_up"].median()), 6),
                 max_ramp_down=round(float(donors["max_ramp_down"].median()), 6),
-                ramping="true", use_inter_period_constraints="false")])], ignore_index=True)
+                ramping="True", use_inter_period_constraints="False")])], ignore_index=True)
             frames["asset_both"] = both = pd.concat([both, pd.DataFrame([dict(
                 asset=new_asset, commission_year=y, milestone_year=y,
                 initial_units=0.0, initial_storage_units=0.0,
-                decommissionable="false") for y in commission_years])], ignore_index=True)
+                decommissionable="False") for y in commission_years])], ignore_index=True)
             frames["asset_commission"] = comm = pd.concat([comm, pd.DataFrame([dict(
                 asset=new_asset, commission_year=y, conversion_efficiency=1.0,
                 investment_cost=0.0, fixed_cost=0.0,
                 storage_charging_efficiency=1.0,
                 storage_discharging_efficiency=1.0) for y in commission_years])], ignore_index=True)
             frames["asset_milestone"] = mile = pd.concat([mile, pd.DataFrame([dict(
-                asset=new_asset, milestone_year=y, investable="false",
+                asset=new_asset, milestone_year=y, investable="False",
                 peak_demand=0.0, storage_inflows=0.0) for y in commission_years])], ignore_index=True)
             frames["flow"] = flow = pd.concat([flow, pd.DataFrame([dict(
                 from_asset=new_asset, to_asset=demand, carrier="electricity",
-                is_transport="false")])], ignore_index=True)
+                is_transport="False")])], ignore_index=True)
             frames["flow_milestone"] = fmile = pd.concat([fmile, pd.DataFrame([dict(
                 from_asset=new_asset, to_asset=demand, milestone_year=y,
                 operational_cost=float(srmc[0]), commodity_price=0.0,
-                investable="false") for y in commission_years])], ignore_index=True)
+                investable="False") for y in commission_years])], ignore_index=True)
             frames["flow_commission"] = fcomm = pd.concat([fcomm, pd.DataFrame([dict(
                 from_asset=new_asset, to_asset=demand, commission_year=y,
                 capacity_coefficient=1.0, conversion_coefficient=1.0,
@@ -458,13 +458,13 @@ def _ensure_greenfield_gas_ccs(
             ramp_down = node_ccgt_median(node, "max_ramp_down")
         frames["asset"] = asset_df = pd.concat([asset_df, pd.DataFrame([dict(
             asset=asset, type="producer", capacity=100.0,
-            unit_commitment="basic", unit_commitment_integer="false",
+            unit_commitment="basic", unit_commitment_integer="False",
             min_operating_point=min_op,
             max_ramp_up=ramp_up, max_ramp_down=ramp_down,
-            use_inter_period_constraints="false")])], ignore_index=True)
+            use_inter_period_constraints="False")])], ignore_index=True)
         frames["asset_both"] = both = pd.concat([both, pd.DataFrame([dict(
             asset=asset, commission_year=commission_year, milestone_year=commission_year,
-            initial_units=0.0, initial_storage_units=0.0, decommissionable="false")
+            initial_units=0.0, initial_storage_units=0.0, decommissionable="False")
             for commission_year in commission_years])], ignore_index=True)
         frames["asset_commission"] = comm = pd.concat([comm, pd.DataFrame([dict(
             asset=asset, commission_year=commission_year, conversion_efficiency=1.0,
@@ -472,15 +472,15 @@ def _ensure_greenfield_gas_ccs(
             storage_discharging_efficiency=1.0)
             for commission_year in commission_years])], ignore_index=True)
         frames["asset_milestone"] = mile = pd.concat([mile, pd.DataFrame([dict(
-            asset=asset, milestone_year=commission_year, investable="false",
+            asset=asset, milestone_year=commission_year, investable="False",
             peak_demand=0.0, storage_inflows=0.0)
             for commission_year in commission_years])], ignore_index=True)
         frames["flow"] = flow = pd.concat([flow, pd.DataFrame([dict(
             from_asset=asset, to_asset=demand, carrier="electricity",
-            is_transport="false")])], ignore_index=True)
+            is_transport="False")])], ignore_index=True)
         frames["flow_milestone"] = fmile = pd.concat([fmile, pd.DataFrame([dict(
             from_asset=asset, to_asset=demand, milestone_year=commission_year,
-            operational_cost=srmc_value, commodity_price=0.0, investable="false")
+            operational_cost=srmc_value, commodity_price=0.0, investable="False")
             for commission_year in commission_years])], ignore_index=True)
         frames["flow_commission"] = fcomm = pd.concat([fcomm, pd.DataFrame([dict(
             from_asset=asset, to_asset=demand, commission_year=commission_year,
@@ -548,22 +548,22 @@ def _ensure_greenfield_electrolysers(
         frames["asset"] = pd.concat([frames["asset"], pd.DataFrame([dict(
             asset=asset, type="conversion", capacity=1.0,
             capacity_storage_energy=0.0, energy_to_power_ratio=0.0,
-            storage_method_energy="", use_inter_period_constraints="false")])], ignore_index=True)
+            storage_method_energy="", use_inter_period_constraints="False")])], ignore_index=True)
         frames["asset_both"] = pd.concat([frames["asset_both"], pd.DataFrame([dict(
             asset=asset, commission_year=y, milestone_year=y,
             initial_units=0.0, initial_storage_units=0.0,
-            decommissionable="false") for y in commission_years])], ignore_index=True)
+            decommissionable="False") for y in commission_years])], ignore_index=True)
         frames["asset_commission"] = pd.concat([frames["asset_commission"], pd.DataFrame([dict(
             asset=asset, commission_year=y, conversion_efficiency=default_efficiency,
             investment_cost=0.0, fixed_cost=0.0,
             storage_charging_efficiency=1.0,
             storage_discharging_efficiency=1.0) for y in commission_years])], ignore_index=True)
         frames["asset_milestone"] = pd.concat([frames["asset_milestone"], pd.DataFrame([dict(
-            asset=asset, milestone_year=y, investable="false",
+            asset=asset, milestone_year=y, investable="False",
             peak_demand=0.0, storage_inflows=0.0) for y in commission_years])], ignore_index=True)
         frames["flow"] = pd.concat([frames["flow"], pd.DataFrame([
-            dict(from_asset=e_demand, to_asset=asset, carrier="electricity", is_transport="false"),
-            dict(from_asset=asset, to_asset=h2_demand, carrier="hydrogen", is_transport="false"),
+            dict(from_asset=e_demand, to_asset=asset, carrier="electricity", is_transport="False"),
+            dict(from_asset=asset, to_asset=h2_demand, carrier="hydrogen", is_transport="False"),
         ])], ignore_index=True)
         frames["flow_commission"] = pd.concat([
             frames["flow_commission"], pd.DataFrame([
@@ -581,11 +581,11 @@ def _ensure_greenfield_electrolysers(
         frames["flow_milestone"] = pd.concat([
             frames["flow_milestone"], pd.DataFrame([
                 dict(from_asset=e_demand, to_asset=asset, milestone_year=y,
-                     operational_cost=0.0, commodity_price=0.0, investable="false")
+                     operational_cost=0.0, commodity_price=0.0, investable="False")
                 for y in commission_years
             ] + [
                 dict(from_asset=asset, to_asset=h2_demand, milestone_year=y,
-                     operational_cost=0.0, commodity_price=0.0, investable="false")
+                     operational_cost=0.0, commodity_price=0.0, investable="False")
                 for y in commission_years
             ])], ignore_index=True)
         names.add(asset)
@@ -660,13 +660,13 @@ def _ensure_greenfield_hydrogen_turbines(
             h2_demand = f"{h2_node}_H_Demand_{year}"
             frames["asset"] = pd.concat([frames["asset"], pd.DataFrame([dict(
                 asset=asset, type="conversion", capacity=100.0,
-                unit_commitment="basic", unit_commitment_integer="false",
+                unit_commitment="basic", unit_commitment_integer="False",
                 min_operating_point=median("min_operating_point"),
                 max_ramp_up=median("max_ramp_up"), max_ramp_down=median("max_ramp_down"),
-                use_inter_period_constraints="false")])], ignore_index=True)
+                use_inter_period_constraints="False")])], ignore_index=True)
             frames["asset_both"] = pd.concat([frames["asset_both"], pd.DataFrame([dict(
                 asset=asset, commission_year=commission_year, milestone_year=commission_year,
-                initial_units=0.0, initial_storage_units=0.0, decommissionable="false")
+                initial_units=0.0, initial_storage_units=0.0, decommissionable="False")
                 for commission_year in commission_years])], ignore_index=True)
             frames["asset_commission"] = pd.concat([
                 frames["asset_commission"], pd.DataFrame([dict(
@@ -677,12 +677,12 @@ def _ensure_greenfield_hydrogen_turbines(
                     for commission_year in commission_years])], ignore_index=True)
             frames["asset_milestone"] = pd.concat([
                 frames["asset_milestone"], pd.DataFrame([dict(
-                    asset=asset, milestone_year=commission_year, investable="false",
+                    asset=asset, milestone_year=commission_year, investable="False",
                     peak_demand=0.0, storage_inflows=0.0)
                     for commission_year in commission_years])], ignore_index=True)
             frames["flow"] = pd.concat([frames["flow"], pd.DataFrame([
-                dict(from_asset=h2_demand, to_asset=asset, carrier="hydrogen", is_transport="false"),
-                dict(from_asset=asset, to_asset=e_demand, carrier="electricity", is_transport="false"),
+                dict(from_asset=h2_demand, to_asset=asset, carrier="hydrogen", is_transport="False"),
+                dict(from_asset=asset, to_asset=e_demand, carrier="electricity", is_transport="False"),
             ])], ignore_index=True)
             frames["flow_commission"] = pd.concat([
                 frames["flow_commission"], pd.DataFrame([
@@ -697,11 +697,11 @@ def _ensure_greenfield_hydrogen_turbines(
             frames["flow_milestone"] = pd.concat([
                 frames["flow_milestone"], pd.DataFrame([
                     dict(from_asset=h2_demand, to_asset=asset, milestone_year=commission_year,
-                         operational_cost=0.0, commodity_price=0.0, investable="false")
+                         operational_cost=0.0, commodity_price=0.0, investable="False")
                     for commission_year in commission_years] + [
                     dict(from_asset=asset, to_asset=e_demand, milestone_year=commission_year,
                          operational_cost=float(operational_costs[0]), commodity_price=0.0,
-                         investable="false")
+                         investable="False")
                     for commission_year in commission_years])], ignore_index=True)
             names.add(asset)
             created.append(asset)
@@ -734,11 +734,11 @@ def _ensure_four_hour_batteries(
             asset=asset, type="storage", capacity=1.0,
             capacity_storage_energy=4.0, energy_to_power_ratio=4.0,
             storage_method_energy="use_fixed_energy_to_power_ratio",
-            use_inter_period_constraints="false")])], ignore_index=True)
+            use_inter_period_constraints="False")])], ignore_index=True)
         frames["asset_both"] = pd.concat([frames["asset_both"], pd.DataFrame([dict(
             asset=asset, commission_year=y, milestone_year=y,
             initial_units=0.0, initial_storage_units=0.0,
-            decommissionable="false") for y in commission_years])], ignore_index=True)
+            decommissionable="False") for y in commission_years])], ignore_index=True)
         frames["asset_commission"] = pd.concat([
             frames["asset_commission"], pd.DataFrame([dict(
                 asset=asset, commission_year=y, conversion_efficiency=1.0,
@@ -749,13 +749,13 @@ def _ensure_four_hour_batteries(
                 for y in commission_years])], ignore_index=True)
         frames["asset_milestone"] = pd.concat([
             frames["asset_milestone"], pd.DataFrame([dict(
-                asset=asset, milestone_year=y, investable="false",
+                asset=asset, milestone_year=y, investable="False",
                 peak_demand=0.0, storage_inflows=0.0,
                 initial_storage_level=0.0)
                 for y in commission_years])], ignore_index=True)
         frames["flow"] = pd.concat([frames["flow"], pd.DataFrame([
-            dict(from_asset=demand, to_asset=asset, carrier="electricity", is_transport="false"),
-            dict(from_asset=asset, to_asset=demand, carrier="electricity", is_transport="false"),
+            dict(from_asset=demand, to_asset=asset, carrier="electricity", is_transport="False"),
+            dict(from_asset=asset, to_asset=demand, carrier="electricity", is_transport="False"),
         ])], ignore_index=True)
         flow_pairs = ((demand, asset), (asset, demand))
         frames["flow_commission"] = pd.concat([
@@ -768,7 +768,7 @@ def _ensure_four_hour_batteries(
         frames["flow_milestone"] = pd.concat([
             frames["flow_milestone"], pd.DataFrame([
                 dict(from_asset=source, to_asset=target, milestone_year=y,
-                     operational_cost=0.0, commodity_price=0.0, investable="false")
+                     operational_cost=0.0, commodity_price=0.0, investable="False")
                 for y in commission_years for source, target in flow_pairs
             ])], ignore_index=True)
         names.add(asset)
@@ -828,11 +828,11 @@ def _ensure_smr_options(
             frames["asset"] = pd.concat([frames["asset"], pd.DataFrame([dict(
                 asset=asset, type="producer", capacity=1.0,
                 capacity_storage_energy=0.0, energy_to_power_ratio=0.0,
-                storage_method_energy="", use_inter_period_constraints="false")])], ignore_index=True)
+                storage_method_energy="", use_inter_period_constraints="False")])], ignore_index=True)
             frames["asset_both"] = pd.concat([frames["asset_both"], pd.DataFrame([dict(
                 asset=asset, commission_year=y, milestone_year=y,
                 initial_units=0.0, initial_storage_units=0.0,
-                decommissionable="false") for y in commission_years])], ignore_index=True)
+                decommissionable="False") for y in commission_years])], ignore_index=True)
             frames["asset_commission"] = pd.concat([
                 frames["asset_commission"], pd.DataFrame([dict(
                     asset=asset, commission_year=y, conversion_efficiency=1.0,
@@ -842,12 +842,12 @@ def _ensure_smr_options(
                     for y in commission_years])], ignore_index=True)
             frames["asset_milestone"] = pd.concat([
                 frames["asset_milestone"], pd.DataFrame([dict(
-                    asset=asset, milestone_year=y, investable="false",
+                    asset=asset, milestone_year=y, investable="False",
                     peak_demand=0.0, storage_inflows=0.0)
                     for y in commission_years])], ignore_index=True)
             frames["flow"] = pd.concat([frames["flow"], pd.DataFrame([dict(
                 from_asset=asset, to_asset=demand, carrier="hydrogen",
-                is_transport="false")])], ignore_index=True)
+                is_transport="False")])], ignore_index=True)
             frames["flow_commission"] = pd.concat([
                 frames["flow_commission"], pd.DataFrame([dict(
                     from_asset=asset, to_asset=demand, commission_year=y,
@@ -860,7 +860,7 @@ def _ensure_smr_options(
                     from_asset=asset, to_asset=demand, milestone_year=y,
                     operational_cost=operational_cost,
                     commodity_price=commodity_price,
-                    investable="false") for y in commission_years])], ignore_index=True)
+                    investable="False") for y in commission_years])], ignore_index=True)
             names.add(asset)
             created.append(asset)
 
@@ -945,7 +945,7 @@ def apply(frames: dict) -> None:
     mile = frames["asset_milestone"]
     if mile["investable"].dtype != object:      # CSV round-trips read it back as bool
         mile["investable"] = mile["investable"].astype(object)
-    mile.loc[mile["asset"].isin(all_hits), "investable"] = "true"
+    mile.loc[mile["asset"].isin(all_hits), "investable"] = "True"
 
     # ---- asset-commission.csv: costs + per-tech build caps --------------------------
     comm = frames["asset_commission"]

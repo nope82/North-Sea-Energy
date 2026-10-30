@@ -112,23 +112,23 @@ def build(year, h2_nodes):
         A.append(dict(asset=asset, type=atype, capacity=float(capacity),
                       capacity_storage_energy=0.0, energy_to_power_ratio=0.0,
                       consumer_balance_sense=sense, investment_method="none",
-                      storage_method_energy="", use_inter_period_constraints="false"))
+                      storage_method_energy="", use_inter_period_constraints="False"))
         AB.append(dict(asset=asset, commission_year=year, milestone_year=year,
-                       initial_units=1.0, initial_storage_units=0.0, decommissionable="false"))
+                       initial_units=1.0, initial_storage_units=0.0, decommissionable="False"))
         AC.append(dict(asset=asset, commission_year=year, conversion_efficiency=1.0,
                        investment_cost=0.0, fixed_cost=0.0,
                        storage_charging_efficiency=1.0, storage_discharging_efficiency=1.0))
-        AM.append(dict(asset=asset, milestone_year=year, investable="false",
+        AM.append(dict(asset=asset, milestone_year=year, investable="False",
                        peak_demand=float(peak), storage_inflows=0.0))
 
     def add_flow(frm, to, carrier, capacity, op=0.0):
-        F.append(dict(from_asset=frm, to_asset=to, carrier=carrier, is_transport="false",
+        F.append(dict(from_asset=frm, to_asset=to, carrier=carrier, is_transport="False",
                       capacity=float(capacity)))
         FC.append(dict(from_asset=frm, to_asset=to, commission_year=year, capacity_coefficient=1.0,
                        conversion_coefficient=1.0, producer_efficiency=1.0,
                        investment_cost=0.0, fixed_cost=0.0))
         FM.append(dict(from_asset=frm, to_asset=to, milestone_year=year,
-                       operational_cost=float(op), commodity_price=0.0, investable="false"))
+                       operational_cost=float(op), commodity_price=0.0, investable="False"))
 
     # ---- EU demand nodes (flat profile, hard '==') ---------------------------------------
     groups = [("sng", "EU_SNG_Demand", dem_sng, "sng"),

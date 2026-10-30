@@ -54,6 +54,60 @@ for Y in 2030 2035 2040 2050; do TYNDP_YEAR=$Y python run.py; done          # ce
 for Y in 2035 2040; do for S in HEV LEV; do TYNDP_YEAR=$Y TYNDP_SCENARIO=$S python run.py; done; done
 ```
 
+## Price-formation correction sets
+
+`config.py` defines the individual switches and the `CORRECTION_SETS` dictionary,
+which groups reviewed switch overrides. `apply_corrections()` applies the selected
+set automatically when `config.py` is imported. The selection is controlled by
+`TYNDP_CORRECTIONS`; it defaults to `C3`, which enables the reviewed hub, transit,
+must-run, and seasonal-outage settings. Available sets are `baseline`, `C1`, `C2`,
+`C2M6`, `C3`, and `C4`. See
+[`docs/price_review_corrections.md`](docs/price_review_corrections.md) for each
+set's contents.
+
+To use the values assigned directly to the switches in `config.py`, select
+`baseline`. It is an empty override set: it does not replace those values. Set it
+in `config.py` before `apply_corrections()` runs:
+
+```python
+CORRECTIONS = "baseline"
+```
+
+Or select it for one run with the environment variable (which takes precedence
+over the default in `config.py`):
+
+```bash
+TYNDP_CORRECTIONS=baseline python run.py
+```
+
+With no override, the default `C3` set applies and may override individual
+`config.py` switch values. For example, C3 changes `OFFSHORE_HUB_MODE` from
+`"radial"` to `"hub"`, so its output folder is stamped with `_obz_C3`.
+
+### Electrolyser aggregation (user decision)
+
+With `CORRECTIONS="baseline"`, the capacity pipeline collapses the PEMMDB
+e-market, Z1, shared-RES, dedicated-RES, and offshore electrolyser rows into one
+electrolyser asset per model node. It sums electrical-input and hydrogen-output
+capacity separately, then uses their ratio as aggregate efficiency; the build
+prints a warning and records this choice in its assumptions. With any non-baseline
+correction set (including C3), configurations remain separate so correction
+logic can preserve hub-specific routing. The build also prints and records that
+choice. This is an explicit modeling decision, not an automatic schema rule.
+
+### Battery extraction
+
+Set `BATTERY_EXTRACTION_MODE` in `config.py` to select the PEMMDB battery row:
+
+- `"total"` (default): use Battery Total, including residential and utility-scale batteries.
+- `"utility_scale"`: use only Battery Utility Scale, excluding residential batteries.
+
+Both modes retain the asset name `<node>_Battery_Storage` and use the selected
+row's power, energy capacity, and efficiency. If the selected row is absent or
+has no positive power capacity, no existing battery asset is created; there is
+no fallback to the other mode. Separate `Battery_Storage_4h` investment options
+are unaffected.
+
 ## Build a greenfield investment snapshot
 
 In PowerShell, from the repository root:

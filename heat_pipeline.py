@@ -251,7 +251,7 @@ def build(year, e_nodes, h2_nodes):
         AC.append(dict(asset=asset, commission_year=year, conversion_efficiency=float(conv_eff),
                        investment_cost=0.0, fixed_cost=0.0,
                        storage_charging_efficiency=1.0, storage_discharging_efficiency=1.0))
-        AM.append(dict(asset=asset, milestone_year=year, investable="false",
+        AM.append(dict(asset=asset, milestone_year=year, investable="False",
                        peak_demand=float(peak), storage_inflows=0.0))
 
     def add_flow(frm, to, carrier, capacity, out_eff=1.0, op=0.0):
@@ -259,13 +259,13 @@ def build(year, e_nodes, h2_nodes):
         # operational_cost is all-in (e.g. Methane_Heat SRMC); commodity_price stays blank (#1 —
         # never split the fuel cost across operational_cost AND commodity_price). producer_efficiency
         # carries the conversion physics (COP / boiler efficiency) on the device output flow.
-        F.append(dict(from_asset=frm, to_asset=to, carrier=carrier, is_transport="false",
+        F.append(dict(from_asset=frm, to_asset=to, carrier=carrier, is_transport="False",
                       capacity=pd.NA))
         FC.append(dict(from_asset=frm, to_asset=to, commission_year=year, capacity_coefficient=1.0,
                        conversion_coefficient=1.0, producer_efficiency=float(out_eff),
                        investment_cost=0.0, fixed_cost=0.0))
         FM.append(dict(from_asset=frm, to_asset=to, milestone_year=year, operational_cost=float(op),
-                       commodity_price=pd.NA, investable="false"))
+                       commodity_price=pd.NA, investable="False"))
 
     def add_demand_profile(asset, series_mw):
         peak = float(series_mw.max())

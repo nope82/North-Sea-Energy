@@ -18,7 +18,7 @@ writes the v0.23.2 contract directly; there is no 0.22 export mode or conversion
 | `MUSTRUN_VERDICTS` | M4, M3c | Which rows of `mustrun_validated_cells.csv` are adopted. `NUCLEAR`: nuclear cells that pass the reconciliation test. `CAPPED`: cells whose hard reading exceeds TYNDP's generation, adopted with every floor of the cell scaled by min(1, TYNDP generation / floor energy) | ("OK", "TIGHT") (+ "NUCLEAR") |
 | `OUTAGE_DERATING`, `OUTAGE_WINTER_MONTHS` | M1, M1s | Availability profile on every PEMMDB Thermal asset from its forced-outage rate and planned-outage days: "flat", or "seasonal" with the PEMMDB winter share of planned days. Winter is October to March by assumption | "none" ("seasonal") |
 | `STORAGE_CHARGE_COST_EUR_MWH` | D1, diagnostic | Cost on every storage charging flow; 0.01 removes same-hour charging and discharging without moving prices | 0.0 (0.01) |
-| `H2_ENS_PRICE_EUR_PER_MWH` | M6, unclear | Price of unserved hydrogen; None = the electricity VoLL (5,000). 3,000 is inferred from the dashboard, not published | None |
+| `H2_ENS_PRICE_EUR_PER_MWH` | M6, unclear | Hydrogen-only ENS flow price. `None` uses the shared `ENS_PRICE_EUR_PER_MWH` (5,000 EUR/MWh); `C2M6` sets hydrogen ENS to 3,000 EUR/MWh, inferred from the dashboard rather than published. Electricity ENS and heat shed continue to use the shared price | None |
 | `TEMPLATE_JSON` | (input contract) | Selects `input-schemas-0.23.2.json`; producers populate the v0.23.2 field names and storage-level units directly | fixed to 0.23.2 |
 
 ## Named sets

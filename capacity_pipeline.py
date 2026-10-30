@@ -393,14 +393,18 @@ def extract_other_non_res(df, node):
 
 
 def extract_battery(df, node):
-    """Battery storage. Header r7: Type | gen cap | demand cap | Storage (MWh) | units | efficiency."""
+    """Extract total or utility-scale batteries according to BATTERY_EXTRACTION_MODE."""
     rows = []
+    utility_only = config.BATTERY_EXTRACTION_MODE == "utility_scale"
     hdr = _find_header_row(df, ["net maximum capacity", "storage capacity"])
     if hdr is None:
         hdr = 7
     for r in range(hdr + 1, len(df)):
         label = df.iloc[r, 0]
-        if not isinstance(label, str) or "total" not in label.lower():
+        if not isinstance(label, str):
+            continue
+        label = label.strip().lower()
+        if (label != "battery utility scale" if utility_only else "total" not in label):
             continue
         gen = _num(df.iloc[r, 2]); sto = _num(df.iloc[r, 4]); eff = _num(df.iloc[r, 6])
         if gen is None or gen <= 0:
@@ -412,8 +416,9 @@ def extract_battery(df, node):
                          carrier="electricity", capacity_mw=gen, capacity_storage_mwh=sto or 0.0,
                          energy_to_power_ratio=e2p, roundtrip_efficiency=rte,
                          storage_charging_efficiency=flow_eff, storage_discharging_efficiency=flow_eff,
-                         is_seasonal=False, pemmdb_sheet="Battery"))
-        break  # use Battery Total row only
+                         is_seasonal=False,
+                         pemmdb_sheet="Battery Utility Scale" if utility_only else "Battery"))
+        break
     return rows
 
 
@@ -462,6 +467,49 @@ def extract_electrolyser(df, node):
         "Tulipa asset capacity in MW_h2 via row efficiency (capacity_mw = MW_e * efficiency)."
     )
     return rows
+
+
+def _apply_electrolyser_collapse_policy(df):
+    is_electrolyser = (df["pemmdb_sheet"].astype(str).str.startswith("Electrolyser")
+                       if "pemmdb_sheet" in df.columns else pd.Series(False, index=df.index))
+    electrolyser_rows = df[is_electrolyser]
+    if electrolyser_rows.empty:
+        return df
+
+    if getattr(config, "CORRECTIONS", "baseline") != "baseline":
+        message = (
+            f"CORRECTIONS={config.CORRECTIONS!r}: keeping {len(electrolyser_rows)} "
+            "electrolyser configurations separate for correction-specific routing."
+        )
+        print(f"  [capacity] WARNING: {message}")
+        config.note_assumption(message)
+        return df
+
+    collapsed = []
+    for node, rows in electrolyser_rows.groupby("node", sort=False):
+        capacity_mw_e = pd.to_numeric(rows["capacity_mw_e"], errors="coerce").fillna(0.0).sum()
+        capacity_mw_h2 = pd.to_numeric(rows["capacity_mw"], errors="coerce").fillna(0.0).sum()
+        efficiency = float(capacity_mw_h2 / capacity_mw_e) if capacity_mw_e > 0 else 1.0
+        collapsed.append(dict(
+            node=node,
+            asset=f"{node}_Electrolyser",
+            tulipa_type="conversion",
+            carrier="hydrogen",
+            capacity_mw=float(capacity_mw_h2),
+            capacity_mw_e=float(capacity_mw_e),
+            efficiency=efficiency,
+            config="Collapsed",
+            pemmdb_sheet="Electrolyser",
+        ))
+
+    message = (
+        f"CORRECTIONS='baseline': collapsed {len(electrolyser_rows)} electrolyser "
+        f"configurations into {len(collapsed)} node-level assets; capacity is summed on "
+        "MW-H2/MW-e bases and aggregate efficiency is total MW-H2 / total MW-e."
+    )
+    print(f"  [capacity] WARNING: {message}")
+    config.note_assumption(message)
+    return pd.concat([df[~is_electrolyser], pd.DataFrame(collapsed)], ignore_index=True)
 
 
 def _installed_gw_rows(df, node, want, asset_tech, sheet):
@@ -871,6 +919,7 @@ def collect_capacities(nodes=None, year=None) -> pd.DataFrame:
     all_rows += extract_offshore_electrolysers(year)
     all_rows += extract_offshore_hubs(year)        # DK offshore hubs folded radially onto DKE1/DKW1
     df = pd.DataFrame(all_rows)
+    df = _apply_electrolyser_collapse_policy(df)
     if getattr(config, "ENABLE_MUST_RUN", False) and "CAPPED" in getattr(config, "MUSTRUN_VERDICTS", ()):
         df = _cap_mustrun_floors(df, year=year)
     config.note_assumption(

@@ -49,6 +49,10 @@ INTERMEDIATE_DIR = REPO / "intermediate_2026"
 SCENARIO = "NationalTrends"     # PEMMDB filename token (capacities are NT+ in ALL variants, by design)
 SCENARIO_PRICE_KEY = "NT"       # sheet/column key used in price & CO2 workbooks (overridden below)
 SELECTED_YEAR = 2050            # 2030 | 2035 | 2040 | 2050 (Phase-0 inventory: all four COMPLETE for NT)
+# Price-formation correction set; TYNDP_CORRECTIONS overrides this default. Choose between "baseline" and other available correction sets: C1, C2, C3, C4. 
+# Baseline is the default. See README for details on the available correction sets and what they do.
+CORRECTIONS = os.environ.get("TYNDP_CORRECTIONS", "baseline")
+
 # Optional override for scripted year sweeps (env var TYNDP_YEAR), same validation:
 SELECTED_YEAR = int(os.environ.get("TYNDP_YEAR", SELECTED_YEAR))
 if SELECTED_YEAR not in (2030, 2035, 2040, 2050):
@@ -235,20 +239,14 @@ GJ_PER_MWH = 3.6                  # 1 MWh = 3.6 GJ  (heat-rate / fuel-price unit
 # {node}_Nuclear investable SYMMETRICALLY (base and every sweep arm; sweep spec cardinal
 # rule 1), with annuity inputs from costs_harmonised.csv (real 2024 EUR, r=4% real,
 # gas 25/25y, nuclear 30/60y — Gates B/C signed). Nuclear is a user-decided deviation
-# from the sweep spec's default and carries a per-snapshot build cap (below).
+# from the sweep spec's default.
 # OFF -> byte-identical to the historical pure-dispatch build.
 # 2026-08-04: set False — this build is a PURE DISPATCH run (no capacity expansion). The
 # investment machinery below stays wired and is re-enabled by flipping this back to True and
 # populating INVESTABLE_TECHS. Guardrail G10 refuses the contradictory state
 # (ENABLE_INVESTMENT=True with an empty INVESTABLE_TECHS), which is what HEAD carried.
 INVESTMENT_COSTS_CSV = REPO / "costs_harmonised.csv"
-ENABLE_TYNDP2024_SUPPLY_LIMITS = True
-# Nuclear build cap per node per snapshot (MW of NEW capacity that could exist by the
-# target year, counted from ~2026): 2 EPR-class units by 2035, doubling per further
-# ~5y horizon. FR historically sustained ~3 units/yr -> factor 2. LOW-confidence
-# planning numbers by design; the sweep's V6 check flags any binding cap.
-NUCLEAR_INVESTMENT_LIMIT_MW = {2030: 1600.0, 2035: 3200.0, 2040: 6400.0, 2050: 12800.0}
-NUCLEAR_LIMIT_NODE_FACTOR = {"FR00": 2.0}
+
 # Greenfield gas (sweep Gate A option-1, 2026-07-16): TYNDP NT phases new gas OUT of some
 # fleets (NL00 has no Gas_CCGT_new row in 2040/2050, no Gas_OCGT_new in 2050). For the
 # NL-only sweep the level=0.00 counterfactual must be able to build gas AT the perturbed
@@ -297,8 +295,25 @@ if EXISTING_CAPACITY_YEAR != SELECTED_YEAR:
 
 # Optional per-tech build caps: stem -> {year: MW per node per snapshot}, with
 # per-node multipliers. Stems without an entry are UNCAPPED (watch sweep check V6).
-INVESTMENT_LIMITS_MW = {"Nuclear": NUCLEAR_INVESTMENT_LIMIT_MW}
-INVESTMENT_LIMIT_NODE_FACTOR = {"Nuclear": NUCLEAR_LIMIT_NODE_FACTOR}
+INVESTMENT_LIMITS_MW = {}
+INVESTMENT_LIMIT_NODE_FACTOR = {}
+
+# Capacity ceilings come from TYNDP2024 Final Supply Inputs for solar, wind and nuclear.
+# DE selects LOW and GA selects HIGH. Solar total PV is split into rooftop/utility with the
+# workbook's rooftop share. Offshore rows are aggregated by country because offshore zones
+# are folded into host-zone profile assets. The sheet 1.6 utility-battery trajectory is
+# explicitly NOT used as a ceiling: it is no longer realistic against TYNDP2026/NCEP capacities,
+# so new four-hour utility batteries remain uncapped.
+# The workbook has no electrolyser capacity trajectory, so electrolysers remain uncapped.
+# The workbook has no H2-storage, SMR, gas, CCS or hydrogen-turbine potentials.
+ENABLE_TYNDP2024_SUPPLY_LIMITS = True
+
+# H2 storage uses one assumed energy-CAPEX series (EUR/MWh) and FOM as a share of CAPEX.
+# Costs are calculated from each node's source charge power and energy capacity; there is no
+# separate power CAPEX. TYNDP2024's "Additional techno-economic
+# parameters" leaves hydrogen-storage CAPEX/OPEX/FOM blank and supplies only a 40-year
+# assumed lifetime. The same provisional series is applied to Daily and Monthly because
+# the TYNDP2026 H2 STORAGES workbook identifies flexibility, not physical storage technology.
 H2_STORAGE_INVESTMENT_COSTS = {
     2030: {"energy_capex_eur_per_mwh": 2000.0},
     2035: {"energy_capex_eur_per_mwh": 1750.0},
@@ -307,9 +322,14 @@ H2_STORAGE_INVESTMENT_COSTS = {
     2050: {"energy_capex_eur_per_mwh": 1200.0},
 }
 H2_STORAGE_FIXED_OPEX_SHARE = 0.02
+# TYNDP 2024 classifies hydrogen storage in ETM as a new/immature technology and uses
+# 7% WACC: https://tyndp2024.energytransitionmodel.com/scenario/costs/wacc/weighted-average-cost-of-capital-wacc
+# The source cost table does not provide lifetimes; 40 years economic and technical life
+# are explicit modelling assumptions applied equally to Daily and Monthly storage.
 H2_STORAGE_DISCOUNT_RATE = 0.07
 H2_STORAGE_ECONOMIC_LIFETIME_Y = 40
 H2_STORAGE_TECHNICAL_LIFETIME_Y = 40
+
 ENABLE_HEAT_HHP = True            # Register: include HHPs (two heat nodes/country)
 ENABLE_DSR = True                 # Register: DSR as priced producer
 # PEMMDB 'Other RES' sheet (Small Biomass/Geothermal/Marine/Waste): must-run-like producer per
@@ -357,6 +377,9 @@ EV_FLEX_TAG = ("flexible passenger-EV charging added back as FIXED load, per-nod
 # round-trip = product. PHS ~0.875x0.875=0.766 RTE; battery defaults if PEMMDB has none.
 PHS_FLOW_EFFICIENCY = 0.875       # pumped-hydro charge & discharge (matches OBZ reference)
 BATTERY_DEFAULT_RTE = 0.90        # used only if PEMMDB battery efficiency is missing
+BATTERY_EXTRACTION_MODE = "utility_scale"
+if BATTERY_EXTRACTION_MODE not in {"total", "utility_scale"}:
+    raise ValueError("BATTERY_EXTRACTION_MODE must be 'total' or 'utility_scale'.")
 # ---------------------------------------------------------------- hydro reservoir levels
 # Initial storage level for inflow-fed hydro storages, as a FRACTION of reservoir energy
 # capacity, read from the WEEK-1 row of the TYNDP Hydro Constraints file
@@ -528,8 +551,6 @@ CORRECTION_SETS = {
                OUTAGE_DERATING="seasonal", STORAGE_CHARGE_COST_EUR_MWH=0.01),
 }
 CORRECTION_SETS["C2M6"] = dict(CORRECTION_SETS["C2"], H2_ENS_PRICE_EUR_PER_MWH=3000.0)
-CORRECTIONS = os.environ.get("TYNDP_CORRECTIONS", "C3")
-
 
 def apply_corrections(name: str | None = None) -> None:
     """Set the switches of a named correction set (call again after overriding CORRECTIONS)."""

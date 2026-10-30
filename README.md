@@ -1,21 +1,115 @@
 # Tulipa TYNDP 2026 pipeline — snapshot WITH investment (2026-07-19)
 
 Self-contained copy of the Python pipeline that converts TYNDP 2026 ENTSO-E data
-into TulipaEnergyModel v0.23.2 input CSVs, **with the investment module wired in**
-(gas CCGT/OCGT + capped nuclear investable, costs in real 2024 EUR, r = 4% real,
-VoLL 5000 EUR/MWh). Snapshot taken after all investment-readiness gates were
-signed and the toy validation passed 11/11 (see docs/).
+into TulipaEnergyModel v0.23.2 input CSVs. It supports dispatch, investment from
+the previous native TYNDP horizon, and greenfield investment snapshots. Costs
+are in real 2024 EUR and VoLL is 5000 EUR/MWh.
 
-## What it needs (NOT included)
+Builds TulipaEnergyModel **v0.23.2** input CSVs from the TYNDP 2026 data bundle.
+The Julia/Tulipa solve is a separate step — this repo only writes the inputs.
 
-- The **TYNDP 2026 data folder** (PEMMDB, PECD, Demand, Heat, prices workbooks,
-  '2.4. Draft Technology costs - TYNDP 2026 Scenarios.xlsx', ...).
-  Point the env var `TYNDP_DATA_2026` at it.
-- Python with pandas + openpyxl (the durable venv: `~/.tulipa_pipeline_venv`).
-- The Julia/Tulipa solve is a SEPARATE step (TulipaEnergyModel v0.23.2); this
-  pipeline only builds the input CSV folders.
+## What's fixed in this snapshot
 
-## How to build the input folders
+**Electrolyser capacity units** (inherited, by Sander Blom — `capacity_pipeline.py:378-419`)
+PEMMDB gives electrolyser capacity as electrical input (MW_e), but Tulipa caps a
+conversion asset on its **output**, so the number was acting as a hydrogen ceiling and
+every electrolyser was ~40% oversized. Now `capacity = MW_e × efficiency` (MW_h2).
+Verified: pre-fix, five countries produced more H2 than physically possible (RO 147%,
+HU 143%, BG 132%) — Romania implied 12,882 electrical full-load hours in an 8,760-hour
+year. Post-fix: zero violations.
+⚠️ **Our `asset.csv` capacity is now MW_h2; TYNDP publishes MW_e. Never compare them
+directly** (2040: 180.8 GW_h2 here vs 243.6 GW_e published).
+
+**Hydro reservoir level bounds** (`hydro_pipeline.py`, `config.ENABLE_HYDRO_LEVEL_BOUNDS`)
+The weekly `MIN_RES`/`MAX_RES` series in the TYNDP *Hydro Constraints* files are now
+emitted as Tulipa `min_storage_level` / `max_storage_level` profiles, for the 18 assets
+that actually carry both columns (14 reservoirs + 4 open-loop pumps). Values are the
+file's own 0–1 fractions — no rescaling, nothing invented. The other 50 inflow-fed
+storages have no such data anywhere and keep Tulipa's defaults (0/1).
+
+**Hydro initial level** (`config.HYDRO_INITIAL_LEVEL_RULE = "week1_mid"`)
+Was week-1 `MAX_RES` — the top of the regulatory band. Now `0.5 × (MAX_RES + MIN_RES)`,
+i.e. mid-band. Set `"week1_max"` to reproduce the old behaviour for an A/B.
+
+**Spill pre-simulation, floor-aware** (`hydro_pipeline.py`)
+Tulipa's storage balance has **no spill variable**, so water that cannot be stored or
+turbined makes the model infeasible. The pipeline therefore removes structurally
+un-storable inflow *from the input profile* (loudly flagged in the run log). It now
+spills against the **enforced weekly ceiling**, and — critically — respects the **floor**,
+which stops the reservoir discharging as freely as the simulation assumed. Missing that
+made all seven 2050 runs infeasible (SE02 needed 1.275 TWh of spill, computed as 0).
+
+**H2 seasonal storage** (`config.H2_STORAGE_SEASONAL_AS_HOURLY = True`)
+`NLh2_H2_Storage_Monthly` was the only `use_inter_period_constraints=true` asset, which routed it to the
+inter-period level variable — meaningless under this build's single annual timeframe, so
+it had no hourly level accounting and delivered hydrogen it never stored (level swung
+−24.6 to +21.4 TWh against a 7.5 TWh nameplate). Now on the hourly machinery like every
+other storage; in the solved 2040 run its level stays within 0.00–7.50 TWh.
+
+## Usage
+
+```bash
+export TYNDP_DATA_2026="/path/to/TYNDP 2026"
+for Y in 2030 2035 2040 2050; do TYNDP_YEAR=$Y python run.py; done          # central
+for Y in 2035 2040; do for S in HEV LEV; do TYNDP_YEAR=$Y TYNDP_SCENARIO=$S python run.py; done; done
+```
+
+## Build a greenfield investment snapshot
+
+In PowerShell, from the repository root:
+
+```powershell
+$env:TULIPA_MODEL_MODE = "greenfield_snapshot"
+$env:TYNDP_YEAR = "2040"
+& .\.venv\Scripts\python.exe run.py
+```
+
+This writes `tulipa_input_north_sea_2026_de_greenfield/`. Change
+`TYNDP_YEAR` to 2030, 2035, or 2050 as needed. The selected-year demand,
+weather, topology, and economics are retained. Existing hydro storage remains
+fixed, including its inflows and initial levels; other existing generation,
+conversion, and storage units are set to zero. To avoid affecting later
+terminal commands, clear the overrides with:
+
+```powershell
+Remove-Item Env:TULIPA_MODEL_MODE, Env:TYNDP_YEAR
+```
+
+For a previous-horizon investment snapshot, use `investment_snapshot` instead.
+The baseline mapping is 2035 <- 2030, 2040 <- 2035, and 2050 <- 2040; a 2030
+investment snapshot is greenfield.
+
+### Target-year capacity exception (investment snapshots)
+
+In a previous-horizon investment snapshot the existing fleet comes from
+`EXISTING_CAPACITY_YEAR`, **except** for the following technologies, which take
+their capacities from `SELECTED_YEAR` and stay fixed (non-investable):
+
+| Category | Selection rule (seam columns) |
+|---|---|
+| Hydro | `hydro` set (RoR, reservoir, pondage, open/closed pumped storage) |
+| Nuclear | `fuel` = Nuclear |
+| Coal | `fuel` = Hard coal or Lignite (Oil shale is **not** included) |
+| Biofuel on coal/nuclear hosts | `fuel` = Biofuel and `host_fuel` in the set above |
+| DSR | `is_dsr` (`<node>_Demand_Side_Response`) |
+
+Decisions:
+- The thermal fuel set is `config.TARGET_YEAR_CAPACITY_FUELS`
+  (`{"nuclear", "hard coal", "lignite"}`).
+- Rows are selected by fuel/flag, not by asset name, so must-run `_MR` splits and
+  biofuel splits follow their host plant even when the split differs between years.
+  All baseline-year rows of these categories are dropped and replaced by the
+  selected-year rows (`orchestrator._use_target_year_fixed`).
+- `Nuclear` is removed from `INVESTABLE_TECHS` whenever
+  `EXISTING_CAPACITY_YEAR != SELECTED_YEAR`; 2030, greenfield and dispatch runs
+  keep the configured menu.
+- Greenfield snapshots are unchanged: only hydro storage is retained there.
+
+Example (2050 <- 2040): nuclear 150.3 GW, hard coal 10.0 GW, lignite 16.6 GW,
+DSR 193.6 GW and hydro 319.0 GW are taken from 2050; all other assets keep their
+2040 baseline. The per-category counts and MW are logged in `provenance.txt`.
+
+## Batch builds (bash)
 
 ```bash
 export TYNDP_DATA_2026="/path/to/TYNDP 2026"
@@ -47,10 +141,21 @@ silently charge full capex per year otherwise).
 
 ## Choosing what is investable (the colleague knob)
 
-**`config.py: INVESTABLE_TECHS`** is the single decision point. The default
-investment snapshot selects the supported storage, conversion, renewable and
-generation expansion menu. Nuclear is omitted automatically when its target-year
-fleet is fixed separately from the previous-horizon baseline.
+**`config.py: INVESTABLE_TECHS`** is the single decision point. The default set
+contains these 16 supported technology stems:
+
+- Storage and conversion: `H2_Storage_Daily`, `H2_Storage_Monthly`,
+  `Battery_Storage_4h`, `Electrolyser`, `Steam_methane_reformer`, and
+  `Steam_methane_reformer_CCS`.
+- Renewables and nuclear: `Wind_Onshore`, `Wind_Offshore`,
+  `Solar_Photovoltaic`, `Solar_Rooftop`, and `Nuclear`.
+- Thermal generation: `Gas_CCGT_new`, `Gas_OCGT_new`, `Gas_CCGT_CCS`,
+  `Hydrogen_CCGT`, and `Hydrogen_OCGT`.
+
+List any supported subset to narrow the investment menu. Dispatch snapshots
+ignore this menu and retain the dispatch-only behavior. In previous-horizon
+investment snapshots `Nuclear` is dropped automatically, because its fleet is
+fixed at `SELECTED_YEAR` (see *Target-year capacity exception*).
 
 How it works: assets are matched on the name suffix `_{stem}`; `_MR` must-run
 splits and hub-folded offshore assets are never made investable. Costs,
@@ -72,12 +177,15 @@ Caveats baked into the menu (see docs/cost_provenance.md):
 
 | Parameter | Value | Where |
 |---|---|---|
-| Discount rate (real, "the WACC") | 0.04 | extract_technology_costs.py: DISCOUNT_RATE_REAL |
-| Technology menu (costs, confidence, lifetimes) | 14 producer stems plus H2 storage assumptions | extract_technology_costs.py: CANDIDATES / config.py |
-| Nuclear capex/FOM (external, LOW conf) | 8.0/7.25/6.5/5.5 MEUR/MW; 120 kEUR/MW/a | extract_technology_costs.py: EXTERNAL_TECHS |
-| Investment master switch | True | config.py: ENABLE_INVESTMENT |
-| **Investable selection** | **Supported expansion menu; nuclear depends on snapshot baseline** | **config.py: INVESTABLE_TECHS** |
-| Per-tech build caps | Nuclear: 1.6/3.2/6.4/12.8 GW per node (FR00 x2); others uncapped | config.py: INVESTMENT_LIMITS_MW / INVESTMENT_LIMIT_NODE_FACTOR |
+| `HYDRO_INITIAL_LEVEL_RULE` | `"week1_mid"` | `"week1_max"` = pre-fix behaviour |
+| `ENABLE_HYDRO_LEVEL_BOUNDS` | `True` | emit min/max storage-level profiles |
+| `HYDRO_LEVEL_OVERRIDES` | `{("CH00","HOL"): {"MAX_RES": 1.0}}` | documented deviation: the file pins MIN=MAX=0.5, freezing the pump |
+| `H2_STORAGE_SEASONAL_AS_HOURLY` | `True` | route seasonal storage to hourly level accounting |
+| `TULIPA_MODEL_MODE` | `investment_snapshot` | select dispatch, previous-horizon investment, or greenfield investment |
+| `INVESTABLE_TECHS` | supported 16-technology set | ignored by dispatch snapshots; `Nuclear` dropped when the baseline year differs |
+| `TARGET_YEAR_CAPACITY_FUELS` | `{"nuclear", "hard coal", "lignite"}` | thermal fuels whose fleet uses `SELECTED_YEAR` (plus hydro and DSR) |
+| `ENS_PRICE_EUR_PER_MWH` | `5000` | was 1000, which sat *below* real DSR bids (HR 2999) |
+| Per-tech build caps | TYNDP2024 residual total-ceiling headroom for solar, wind, and nuclear; batteries uncapped | investment_pipeline.py |
 | Greenfield gas nodes | ["NL00"] (only acts if a gas stem is selected) | config.py: GREENFIELD_GAS_NODES |
 | VoLL / ENS price | 5000 EUR/MWh | config.py: ENS_PRICE_EUR_PER_MWH |
 

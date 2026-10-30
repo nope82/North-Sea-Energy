@@ -73,7 +73,8 @@ def _use_target_year_fixed(combined, target, target_year, baseline_year):
     config.note_assumption(
         f"Investment snapshot capacity exception: other assets use the {baseline_year} "
         f"brownfield baseline; these use {target_year} capacities and remain fixed/non-investable "
-        f"({detail}).")
+        f"({detail})."
+    )
     return combined
 
 

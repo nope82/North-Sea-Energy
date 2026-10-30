@@ -38,6 +38,13 @@ FILE_SPECS = {
         "values": ["total_production"],
         "node_source": "country",
     },
+    "hydrogen_consumption": {
+        "filename": "hydrogen_consumption.xlsx",
+        "sheet": "Hydrogen_Consumption",
+        "keys": ["from_asset", "to_asset", "use_type"],
+        "values": ["total_consumption"],
+        "node_source": "country",
+    },
 }
 
 

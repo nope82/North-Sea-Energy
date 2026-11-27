@@ -48,7 +48,7 @@ INTERMEDIATE_DIR = REPO / "intermediate_2026"
 # ---------------------------------------------------------------- binding decisions
 SCENARIO = "NationalTrends"     # PEMMDB filename token (capacities are NT+ in ALL variants, by design)
 SCENARIO_PRICE_KEY = "NT"       # sheet/column key used in price & CO2 workbooks (overridden below)
-SELECTED_YEAR = 2050            # 2030 | 2035 | 2040 | 2050 (Phase-0 inventory: all four COMPLETE for NT)
+SELECTED_YEAR = 2035            # 2030 | 2035 | 2040 | 2050 (Phase-0 inventory: all four COMPLETE for NT)
 # Price-formation correction set; TYNDP_CORRECTIONS overrides this default. Choose between "baseline" and other available correction sets: C1, C2, C3, C4. 
 # Baseline is the default. See README for details on the available correction sets and what they do.
 CORRECTIONS = os.environ.get("TYNDP_CORRECTIONS", "baseline")
@@ -69,7 +69,7 @@ if TYNDP2024_PATHWAY not in {"DE", "GA"}:
 # A snapshot always reads and emits one native TYNDP year. Keeping the run purpose explicit
 # prevents a dispatch run, a brownfield investment run and a greenfield investment run from
 # silently sharing different assumptions under the same configuration.
-MODEL_MODE = os.environ.get("TULIPA_MODEL_MODE", "investment_snapshot")
+MODEL_MODE = os.environ.get("TULIPA_MODEL_MODE", "dispatch_snapshot")
 _SNAPSHOT_MODES = {"dispatch_snapshot", "investment_snapshot", "greenfield_snapshot"}
 if MODEL_MODE not in _SNAPSHOT_MODES:
     raise SystemExit(f"TULIPA_MODEL_MODE must be one of {sorted(_SNAPSHOT_MODES)}.")
@@ -142,7 +142,7 @@ TYNDP_SCENARIO_NOTE = (
 # default); other years/scenarios get their own folder so runs can never overwrite each other and
 # every CSV self-identifies by path. Examples: NT-2030 -> ..._2030 ; HEV-2040 -> ..._hev ;
 # HEV-2035 radial -> ..._2035_hev ; NT-2040 hub -> ..._obz.
-_year_suffix = "" if SELECTED_YEAR == 2040 else f"_{SELECTED_YEAR}"
+_year_suffix = f"_{SELECTED_YEAR}"
 _mode_suffix = {"dispatch_snapshot": "_dispatch", "investment_snapshot": "",
                 "greenfield_snapshot": "_greenfield"}[MODEL_MODE]
 OUTPUT_DIR = REPO / ("tulipa_input_north_sea_2026" + _year_suffix + _scen_suffix + _mode_suffix)

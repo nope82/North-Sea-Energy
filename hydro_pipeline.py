@@ -161,6 +161,15 @@ def _read_level_bounds_hourly(node, code, year):
         return None, None
 
 
+def _reachable_storage_ceilings(ceilings, max_discharge, cyclic):
+    """Plan earlier reservoir ceilings so future ceilings remain reachable."""
+    count = len(ceilings)
+    planned = np.tile(ceilings, 2) if cyclic else np.array(ceilings, copy=True)
+    for timestep in range(len(planned) - 2, -1, -1):
+        planned[timestep] = min(planned[timestep], planned[timestep + 1] + max_discharge)
+    return planned[:count]
+
+
 def build_hydro_profiles(cap_df, year=None):
     """Return (assets_profiles rows, profiles_rep_periods rows, milestone_updates dict).
 
@@ -192,10 +201,10 @@ def build_hydro_profiles(cap_df, year=None):
             # STRUCTURAL-OVERFLOW PRE-SPILL: Tulipa's storage balance has no spill path, so if the
             # inflow ever exceeds turbine capacity + storage headroom the model is INFEASIBLE (found
             # the hard way: LV00 pondage 2050, whose PEMMDB turbine drops 1592->30 MW while the HPI
-            # file still delivers 2.4 TWh — a TYNDP data inconsistency). Physically a hydro plant
+            # file still delivers 2.4 TWh). Physically a hydro plant
             # always CAN spill water, so the impossible excess is spilled AT SOURCE here (greedy
             # max-discharge simulation), quantified and flagged — never silently, never fabricated
-            # into extra turbine capacity. No-op when inflows fit (verified byte-identical on 2040).
+            # into extra turbine capacity.
             turb = float(r.get("capacity_mw") or 0.0)
             sto_mwh = float(r.get("capacity_storage_mwh") or 0.0)
             frac0 = _initial_level_frac(node, code, year)
@@ -206,7 +215,7 @@ def build_hydro_profiles(cap_df, year=None):
             # untouched): a zero-slack fit (inflow exactly = turbine*8760 + reservoir) is knife-edge
             # — profile rounding tips it past CPLEX's feasibility tolerance and presolve declares
             # the aggregated storage-balance row infeasible ('all entries at implied bounds', seen
-            # live on LV00 pondage 2050). Spilling 1% more water is physically free.
+            # live on LV00 pondage 2050). This margin can reduce retained inflow.
             turb_m = turb * 0.99
             cap_m = sto_mwh * 0.99
             # CEILING = the bound the asset is actually judged against. Once weekly level bounds
@@ -230,44 +239,36 @@ def build_hydro_profiles(cap_df, year=None):
                 floor_t = (_lo_pre.to_numpy() * sto_mwh)
             else:
                 ceil_t = floor_t = None            # fall back to the flat physical ceiling
-            # CYCLIC-BALANCE CLOSURE (regime depends on initial_storage_level — Tulipa docs
-            # 40-formulation.md 'Rep-period Cycling Constraint' + LV00 pondage 2050 IIS):
-            #   * initial level MISSING (frac0 None: no Hydro-Constraints file for this node+code)
-            #     -> balance is strictly cyclic (level[first] = level[last] + ...): the reservoir
-            #     CANNOT absorb net annual inflow; retained inflow must exit through the turbine
-            #     within the year -> spill proportionally down to the annual turbine throughput.
-            #   * initial level DEFINED -> anchored: level[first] = init and level[last] >= init,
-            #     so ending FULLER than init is legal and up to (reservoir - init) of net inflow
-            #     is absorbable -> the greedy sim below (starts at frac0*sto, fills to cap) is the
-            #     correct check on its own; no proportional pre-spill.
-            # (Today both structural offenders — LV00 pondage, NOS2 pump-open — are unseeded/cyclic:
-            # ENTSO-E ships constraints files for ~22 reservoir zones only; LV00 has none, NOS2
-            # only HRI, not HOL.)
+            tolerance = 1e-9 * max(cap_m, 1.0)
+            if ceil_t is not None:
+                ceil_t = _reachable_storage_ceilings(
+                    np.maximum(ceil_t, floor_t), turb_m, cyclic=frac0 is None)
+                impossible = np.flatnonzero(ceil_t + tolerance < floor_t)
+                if len(impossible):
+                    raise ValueError(
+                        f"Hydro {asset}: reservoir floor makes the later ceiling unreachable "
+                        f"at timestep {int(impossible[0]) + 1}; check the source bounds and "
+                        "pre-spill assumptions.")
             if frac0 is None:
-                annual_turb = turb_m * float(len(vals))
-                tot = float(vals.sum())
-                if tot > annual_turb:
-                    spilled += tot - annual_turb
-                    vals *= annual_turb / tot
-                # CYCLIC START LEVEL (least fixed point): under the cyclic balance the solver
-                # picks level[0] = level[8760] freely — it is NOT zero — so a start-empty pass is
-                # blind to wet windows that WRAP the year boundary (found live: LV00 2050 needs
-                # ~8,011 MWh extra spill for a Dec 3 -> Jan 27 window; annual ratio 0.815 looked
-                # "fine"). Iterate the clamped max-discharge map to its least fixed point (the map
-                # is monotone and bounded by cap -> the orbit from 0 converges, ~2 passes in
-                # practice) and start the spilling pass there, so start == end: a genuinely cyclic
-                # trajectory. Assets with no wrap violation converge with zero extra spill ->
-                # their output is unchanged.
-                start = 0.0
-                for _ in range(16):
-                    l = start
+                def cycle_end_level(start):
+                    level = start
                     for t, v in enumerate(vals):
                         c_t = cap_m if ceil_t is None else min(cap_m, float(ceil_t[t]))
                         f_t = 0.0 if floor_t is None else float(floor_t[t])
-                        l = min(max(f_t, l + float(v) - turb_m), max(c_t, f_t))
-                    if abs(l - start) <= 1e-9 * max(cap_m, 1.0):
-                        break
-                    start = l
+                        level = min(max(f_t, level + float(v) - turb_m), max(c_t, f_t))
+                    return level
+
+                start = 0.0
+                if cycle_end_level(start) > tolerance:
+                    lower = 0.0
+                    upper = max(cap_m, float(np.max(floor_t)) if floor_t is not None else 0.0)
+                    while upper - lower > tolerance:
+                        middle = (lower + upper) / 2.0
+                        if cycle_end_level(middle) > middle:
+                            lower = middle
+                        else:
+                            upper = middle
+                    start = upper
                 lvl = start
             for t in range(len(vals)):
                 c_t = cap_m if ceil_t is None else min(cap_m, float(ceil_t[t]))
@@ -278,7 +279,13 @@ def build_hydro_profiles(cap_df, year=None):
                 lvl = max(f_t, lvl)                       # ...but never below the enforced floor
                 if lvl > c_t:
                     sp = lvl - c_t
-                    vals[t] -= sp; spilled += sp; lvl = c_t
+                    if sp > vals[t] + tolerance:
+                        raise ValueError(
+                            f"Hydro {asset}: reservoir ceiling at timestep {t + 1} cannot be "
+                            "reached by spilling available incoming water; check initial "
+                            "storage, source bounds and pre-spill assumptions.")
+                    sp = min(sp, vals[t])
+                    vals[t] -= sp; spilled += sp; lvl -= sp
             if spilled > 0:
                 s = pd.Series(vals)
                 config.note_approximation(
@@ -287,9 +294,10 @@ def build_hydro_profiles(cap_df, year=None):
                     + ("ENFORCED WEEKLY CEILING (MAX_RES x reservoir MWh, min "
                        f"{float(_hi_pre.min()):.3f} p.u.)" if ceil_t is not None
                        else f"reservoir capacity ({sto_mwh:,.0f} MWh)")
-                    + " and is SPILLED at source "
+                    + " and is SPILLED at source using an hourly maximum-discharge estimate "
                     f"({100*spilled/max(float(pd.Series(vals).sum())+spilled,1e-9):.0f}% of the file's inflow) — "
-                    "check the PEMMDB turbine capacity for this asset/year (data inconsistency).")
+                    "the estimate applies a 1% margin to turbine and reservoir limits and does "
+                    "not account for actual dispatch; check the PEMMDB capacity and source inflows.")
             annual_mwh = float(s.sum())                   # MW summed over hours = MWh/year
             norm = (s / annual_mwh) if annual_mwh > 0 else s * 0.0   # normalise: sum over year = 1
             pname = f"{asset}_inflow"

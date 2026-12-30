@@ -38,6 +38,13 @@ un-storable inflow *from the input profile* (loudly flagged in the run log). It 
 spills against the **enforced weekly ceiling**, and — critically — respects the **floor**,
 which stops the reservoir discharging as freely as the simulation assumed. Missing that
 made all seven 2050 runs infeasible (SE02 needed 1.275 TWh of spill, computed as 0).
+The estimate now uses the original hourly inflows, assumes maximum generation, and
+applies the existing 1% simulation-only margin to turbine and reservoir limits.
+It anticipates falling weekly ceilings and spills incoming water earlier instead of
+creating negative inflows. If the floor or initial level makes a later ceiling
+unreachable under this estimate, the build fails; G9 also rejects negative inflows.
+It does not add a spill variable or account for actual dispatch, so the resulting
+inputs can still require additional spill or be infeasible in the full model.
 
 **H2 seasonal storage** (`config.H2_STORAGE_SEASONAL_AS_HOURLY = True`)
 `NLh2_H2_Storage_Monthly` was the only `use_inter_period_constraints=true` asset, which routed it to the
@@ -132,6 +139,11 @@ Remove-Item Env:TULIPA_MODEL_MODE, Env:TYNDP_YEAR
 For a previous-horizon investment snapshot, use `investment_snapshot` instead.
 The baseline mapping is 2035 <- 2030, 2040 <- 2035, and 2050 <- 2040; a 2030
 investment snapshot is greenfield.
+
+Electricity and hydrogen cross-border networks use the selected target year's
+reference grid, independently of the starting fleet year. These network capacities
+are fixed infrastructure in the snapshot; transmission and pipeline investment
+are not enabled.
 
 ### Target-year capacity exception (investment snapshots)
 

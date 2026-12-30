@@ -286,11 +286,11 @@ def assemble():
 
     # ---- 4. flows: crossborder (transport) + connectivity (non-transport) ---
     e_nodes_all = list(e_nodes) + hub_nodes + virtual_nodes   # hub + virtual buses count as electricity nodes
-    xb_flows = xb.to_flows(capacity_year, set(e_nodes_all), set(h2_nodes) | set(h2_transit))
-    if capacity_year != YEAR:
-        for column in ("from_asset", "to_asset"):
-            xb_flows[column] = xb_flows[column].str.replace(
-                f"_Demand_{capacity_year}", f"_Demand_{YEAR}", regex=False)
+    xb_flows = xb.to_flows(YEAR, set(e_nodes_all), set(h2_nodes) | set(h2_transit))
+    config.note_assumption(
+        f"Electricity and hydrogen cross-border networks use target-year {YEAR} "
+        f"reference-grid capacities, independently of the {capacity_year} starting fleet; "
+        "network links are fixed, not investment options.")
     e_demand_set = set(e_nodes_all); h2_demand_set = set(h2_nodes)
     conn_flows = pd.DataFrame(conn.build_flows(supply, YEAR, e_demand_set, h2_demand_set))
 

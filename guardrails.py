@@ -115,6 +115,14 @@ def check_inputs(frames):
     # inflow > turbine + storage headroom makes the LP INFEASIBLE — caught live on LV00 pondage 2050
     # after a 310h solve attempt; this check costs seconds and runs pre-solve).
     bad9 = []
+    inflow_names = set(ap.loc[ap["profile_type"].eq("inflows"), "profile_name"])
+    negative_inflows = rp[
+        rp["profile_name"].isin(inflow_names)
+        & pd.to_numeric(rp["value"], errors="coerce").lt(0)
+    ]
+    if not negative_inflows.empty:
+        counts = negative_inflows.groupby("profile_name").size().to_dict()
+        bad9.append(f"negative inflow profile values: {counts}")
     if am is not None and "storage_inflows" in am.columns:
         asset_both = frames.get("asset_both")
         initial_power_units = {}
@@ -159,8 +167,8 @@ def check_inputs(frames):
             if over > 1.0:
                 bad9.append(f"{a} overflow {over:,.0f} MWh (turb {turb:.0f} MW, cap {cap:,.0f} MWh)")
     results.append(("G9", "CRITICAL", not bad9,
-                    "inflow-fed storages structurally feasible (no forced overflow)"
-                    if not bad9 else f"storage overflow -> LP INFEASIBLE: {bad9}"))
+                    "inflow profiles nonnegative and no forced storage overflow detected"
+                    if not bad9 else f"negative inflow or structural overflow: {bad9}"))
 
     # G10 — investable assets carry complete annuity inputs. Tulipa v0.22 silently
     # defaults an EMPTY economic/technical_lifetime to 1 YEAR (= full capex charged per

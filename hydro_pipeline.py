@@ -47,6 +47,9 @@ def _read_inflow_hourly(node, code, year) -> pd.Series | None:
     if col is None:
         return None
     vals = pd.to_numeric(data[col], errors="coerce").fillna(0.0).to_numpy()
+    if config.HISTORICAL_WEATHER_YEAR is not None:
+        import historical_weather
+        vals = historical_weather.hydro(node, code, data, ws_row, vals)
     # expand period energy (MWh per day/week) to hourly MW
     if period_label.startswith("DAY"):
         block = 24

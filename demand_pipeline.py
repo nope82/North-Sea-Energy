@@ -38,6 +38,9 @@ def _node_series(path, sheet) -> tuple[str, pd.Series] | None:
         return None
     series = pd.to_numeric(data[col], errors="coerce").fillna(0.0)
     series = series.iloc[:HOURS].reset_index(drop=True)
+    if config.HISTORICAL_WEATHER_YEAR is not None:
+        import historical_weather
+        series = historical_weather.demand(path, sheet, data, ws_labels, series)
     return sheet, series
 
 
@@ -210,7 +213,7 @@ def demand_assets_and_profiles(elec_wide, h2_wide, year=None):
 def run(year=None):
     """Compute wide tables, cache them, and return the demand frames."""
     year = year or config.SELECTED_YEAR
-    config.INTERMEDIATE_DIR.mkdir(exist_ok=True)
+    config.INTERMEDIATE_DIR.mkdir(parents=True, exist_ok=True)
     elec = build_electricity_wide(year)
     h2 = build_hydrogen_wide(year)
     elec.to_csv(config.INTERMEDIATE_DIR / "Tulipa_electricity_demand_2026.csv", index=False)

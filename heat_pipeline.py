@@ -322,6 +322,10 @@ def build(year, e_nodes, h2_nodes):
             if float(series_gjh.abs().sum()) == 0.0:
                 ctx["skipped"].append(f"{node}_{seg}: thermal series all-zero (no HHP deployment)")
                 continue
+            if config.HISTORICAL_WEATHER_YEAR is not None:
+                import historical_weather
+                series_gjh = historical_weather.heat(
+                    node, seg, thermal_path, sheet, series_gjh, _date_row_and_labels)
             series_mw = series_gjh * GJH_TO_MW
 
             # Segment devices must exist in the Heat topology. TYNDP's Economic Variants activate

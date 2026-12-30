@@ -152,6 +152,9 @@ def _stor_eff(r, side):
 
 
 def assemble():
+    if config.HISTORICAL_WEATHER_YEAR is not None:
+        import historical_weather
+        historical_weather.reset_run()
     tmpl = schema.load_templates()
     cols = schema.schema_columns()
     # run provenance: which TYNDP scenario this build reads (+ what stays NT+ under a variant)
@@ -660,15 +663,20 @@ def export(frames):
     out.mkdir(exist_ok=True)
     # provenance stamp: a results folder that doesn't state its scenario-year/weather is a trap
     import datetime
+    reference_climate = (
+        f"{getattr(config, 'CANONICAL_MODEL', '?')}_{getattr(config, 'CANONICAL_PROJYEAR', '?')} "
+        f"(label {getattr(config, 'CANONICAL_WS_LABEL', '?')}, Table-35 weight "
+        f"{getattr(config, 'CANONICAL_WEIGHT', '?')})"
+    )
+    climate = (f"historical {config.HISTORICAL_WEATHER_YEAR}; TYNDP reference {reference_climate}"
+               if config.HISTORICAL_WEATHER_YEAR is not None else reference_climate)
     (out / "provenance.txt").write_text(
         f"scenario: {getattr(config, 'TYNDP_SCENARIO', 'NT')}\n"
         f"target_year: {config.SELECTED_YEAR}\n"
         f"existing_capacity_year: {getattr(config, 'EXISTING_CAPACITY_YEAR', config.SELECTED_YEAR)}\n"
         f"model_mode: {getattr(config, 'MODEL_MODE', 'dispatch_snapshot')}\n"
         f"greenfield: {getattr(config, 'GREENFIELD', False)}\n"
-        f"climate_year: {getattr(config, 'CANONICAL_MODEL', '?')}_{getattr(config, 'CANONICAL_PROJYEAR', '?')} "
-        f"(label {getattr(config, 'CANONICAL_WS_LABEL', '?')}, Table-35 weight "
-        f"{getattr(config, 'CANONICAL_WEIGHT', '?')})\n"
+        f"climate_year: {climate}\n"
         f"offshore_mode: {getattr(config, 'OFFSHORE_HUB_MODE', 'radial')} "
         "(radial = OBZ excluded as zones; hub wind + external cables re-mapped onto host onshore zones)\n"
         f"perimeter: {getattr(config, 'PERIMETER', '?')}\n"
@@ -691,4 +699,16 @@ def export(frames):
         aligned[table] = df
     for table, df in aligned.items():
         df.to_csv(out / FILENAME[table], index=False)
+    if config.HISTORICAL_WEATHER_YEAR is not None:
+        import historical_weather
+        historical_weather.write_report(out)
+        with (out / "provenance.txt").open("a") as provenance:
+            provenance.write(
+                f"historical_weather: {config.HISTORICAL_WEATHER_YEAR}; "
+                "see historical_weather_report.csv for sources, proxies and retained profiles\n"
+                f"historical_demand_root: {config.HISTORICAL_DEMAND_ROOT}\n"
+                f"historical_pecd_root: {config.HISTORICAL_PECD_ROOT}\n"
+                f"historical_hydro_root: {config.HISTORICAL_HYDRO_ROOT}\n"
+                f"historical_nl_pv: {config.NINJA_PV_NL}\n"
+            )
     return out

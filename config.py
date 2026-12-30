@@ -227,6 +227,42 @@ CANONICAL_WS_LABEL = f"WS{_own_base + _MODEL_IDX[CANONICAL_MODEL]*10 + (CANONICA
 WEATHER_TAG = ("single weather year - not probability-weighted, "
                "not for adequacy conclusions")
 
+HISTORICAL_WEATHER_YEAR = (
+    int(os.environ["TYNDP_HISTORICAL_WEATHER"])
+    if os.environ.get("TYNDP_HISTORICAL_WEATHER") else None
+)
+if HISTORICAL_WEATHER_YEAR is not None:
+    if not 1982 <= HISTORICAL_WEATHER_YEAR <= 2016:
+        raise ValueError("TYNDP_HISTORICAL_WEATHER must be between 1982 and 2016.")
+    historical_settings = (
+        "TYNDP_HISTORICAL_DEMAND_ROOT", "TYNDP_HISTORICAL_PECD_ROOT",
+        "TYNDP_HISTORICAL_HYDRO_ROOT", "TYNDP_NINJA_PV_NL",
+    )
+    unset = [name for name in historical_settings if not os.environ.get(name)]
+    if unset:
+        raise ValueError("Missing historical-weather settings: " + ", ".join(unset))
+    HISTORICAL_DEMAND_ROOT = Path(os.environ["TYNDP_HISTORICAL_DEMAND_ROOT"])
+    HISTORICAL_PECD_ROOT = Path(os.environ["TYNDP_HISTORICAL_PECD_ROOT"])
+    HISTORICAL_HYDRO_ROOT = Path(os.environ["TYNDP_HISTORICAL_HYDRO_ROOT"])
+    NINJA_PV_NL = Path(os.environ["TYNDP_NINJA_PV_NL"])
+    historical_horizon = 2030 if SELECTED_YEAR == 2030 else 2040
+    required = [
+        HISTORICAL_DEMAND_ROOT / "NT" / "Electricity demand profiles"
+        / f"{historical_horizon}_National Trends.xlsx",
+        HISTORICAL_PECD_ROOT / str(historical_horizon),
+        HISTORICAL_HYDRO_ROOT / str(historical_horizon),
+        NINJA_PV_NL,
+    ]
+    missing = [str(path) for path in required if not path.exists()]
+    if missing:
+        raise FileNotFoundError("Missing historical-weather inputs: " + ", ".join(missing))
+    OUTPUT_DIR = OUTPUT_DIR.with_name(OUTPUT_DIR.name + f"_hw{HISTORICAL_WEATHER_YEAR}")
+    INTERMEDIATE_DIR = INTERMEDIATE_DIR / f"{OUTPUT_DIR.name}_{CORRECTIONS.lower()}"
+    WEATHER_TAG = (
+        f"historical weather {HISTORICAL_WEATHER_YEAR}; some series remain TYNDP 2026 "
+        "or use proxies; see historical_weather_report.csv"
+    )
+
 # ---------------------------------------------------------------- physics constants
 H2_LHV_MWH_PER_KG = 0.03333       # 1 kg H2 = 33.33 kWh (LHV)
 GJ_PER_MWH = 3.6                  # 1 MWh = 3.6 GJ  (heat-rate / fuel-price unit bridge)
@@ -488,9 +524,9 @@ ENS_PRICE_EUR_PER_MWH = 5000.0
 # ---------------------------------------------------------------- price-formation review corrections
 # From the 2026-10 price-formation review (review/PHASE4_REPORT.md, review/experiments/LOG.md). Each switch
 # below holds the shipped (pre-review) value; the named set in CORRECTIONS is applied on top of them.
-# DEFAULT SET = "C3" (user decision 2026-10-14): both bug fixes, offshore hubs on their own cables, nuclear
-# must-run, seasonal outages, storage charging tie-breaker. Choose a set with TYNDP_CORRECTIONS (environment) or
-# CORRECTIONS (here); the sets are the ones solved in the review. Codes in brackets are the review's IDs.
+# Default is "baseline". The optional "C3" set enables both connectivity fixes, offshore hubs,
+# nuclear must-run, seasonal outages and the storage charging tie-breaker. Choose a set with
+# TYNDP_CORRECTIONS (environment) or CORRECTIONS (here); codes in brackets are the review's IDs.
 #
 # [X1] Poland's NTCs sit on two virtual market buses in ReferenceGrid_Electricity (PL00E export side,
 #      PL00I import side, each with an aggregate 3000 MW leg to PL00). Off, the scope filter drops them

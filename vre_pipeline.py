@@ -68,7 +68,11 @@ def _read_cf(path) -> pd.Series | None:
     if col is None:
         return None
     s = pd.to_numeric(data[col], errors="coerce").fillna(0.0).clip(0.0, 1.0)
-    return s.iloc[:HOURS].reset_index(drop=True)
+    s = s.iloc[:HOURS].reset_index(drop=True)
+    if config.HISTORICAL_WEATHER_YEAR is not None:
+        import historical_weather
+        s = historical_weather.vre(path, data, ws_labels, s)
+    return s
 
 
 def profileless_vre(cap_df, year=None):

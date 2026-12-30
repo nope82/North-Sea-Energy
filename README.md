@@ -61,13 +61,45 @@ for Y in 2030 2035 2040 2050; do TYNDP_YEAR=$Y python run.py; done          # ce
 for Y in 2035 2040; do for S in HEV LEV; do TYNDP_YEAR=$Y TYNDP_SCENARIO=$S python run.py; done; done
 ```
 
+### Historical weather (optional)
+
+Set `TYNDP_HISTORICAL_WEATHER` to a year from 1982 through 2016, and provide:
+
+- `TYNDP_HISTORICAL_DEMAND_ROOT`: the TYNDP 2024 demand-data root, including
+  `NT/Electricity demand profiles/<horizon>_National Trends.xlsx`.
+- `TYNDP_HISTORICAL_PECD_ROOT`: the TYNDP 2024 PECD root with horizon folders.
+- `TYNDP_HISTORICAL_HYDRO_ROOT`: the TYNDP 2024 hydro-inflow root with horizon folders.
+- `TYNDP_NINJA_PV_NL`: the Dutch Renewables.ninja PV CSV.
+
+For example, set those four paths and `TYNDP_HISTORICAL_WEATHER=1995` in the
+environment before running `run.py`. The workflow uses 2030 historical inputs
+for a 2030 target and 2040 historical inputs for later targets. It adjusts
+electricity demand, wind, solar, hydro inflows and hybrid-heat demand using
+historical patterns calibrated to TYNDP 2026 levels. Hydrogen demand, EV
+profiles, heat-pump COP, hydro bounds and some other series retain their 2026
+values. Missing historical data may use documented proxies or retain the 2026
+profile. Wind and solar proxies use the same technology's most-correlated 2026
+zone; Norwegian NOS1-3 use NOS0 historical profiles. Heat is estimated from a
+monthly fit to 1995, 2008 and 2009 data, with daily factors capped at 0-3 before
+re-levelling; it is not directly observed for every year. Dutch PV uses the
+mean of the supplied Renewables.ninja columns, averaged with the previous hour
+for time alignment; the first available hour is retained if there is no previous
+value, and 29 February is removed to give 8,760 hours.
+
+Historical runs use separate `_hw<year>` output folders and isolated
+intermediate folders. Review `historical_weather_report.csv` and, when created,
+`historical_weather_heat_fit.csv` in the output for sources, proxies and
+fallbacks. Renewables.ninja data is CC BY-NC 4.0; cite Pfenninger and Staffell
+(2016). With the historical-weather setting unset, the projected-weather
+workflow is unchanged.
+
 ## Price-formation correction sets
 
 `config.py` defines the individual switches and the `CORRECTION_SETS` dictionary,
 which groups reviewed switch overrides. `apply_corrections()` applies the selected
 set automatically when `config.py` is imported. The selection is controlled by
-`TYNDP_CORRECTIONS`; it defaults to `C3`, which enables the reviewed hub, transit,
-must-run, and seasonal-outage settings. Available sets are `baseline`, `C1`, `C2`,
+`TYNDP_CORRECTIONS`; it defaults to `baseline`. The optional `C3` set enables
+the reviewed hub, transit, must-run, and seasonal-outage settings. Available sets are `baseline`, `C1`, `C2`,
 `C2M6`, `C3`, and `C4`. See
 [`docs/price_review_corrections.md`](docs/price_review_corrections.md) for each
 set's contents.
@@ -87,9 +119,13 @@ over the default in `config.py`):
 TYNDP_CORRECTIONS=baseline python run.py
 ```
 
-With no override, the default `C3` set applies and may override individual
-`config.py` switch values. For example, C3 changes `OFFSHORE_HUB_MODE` from
+With no override, `baseline` leaves the individual `config.py` switch values as
+assigned. Selecting `C3` overrides some of them: for example, it changes `OFFSHORE_HUB_MODE` from
 `"radial"` to `"hub"`, so its output folder is stamped with `_obz_C3`.
+In this repository, `baseline` leaves Polish virtual electricity nodes and H2
+transit nodes disabled. `C1` enables both, but, like every non-baseline set,
+also keeps electrolyser configurations separate instead of collapsing them.
+Enabling H2 transit nodes also gives them ENS backstop links when ENS is enabled.
 
 ### Electrolyser aggregation (user decision)
 

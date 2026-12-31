@@ -36,6 +36,7 @@ class NetworkYearTests(unittest.TestCase):
                     stack.enter_context(patch.object(orchestrator.vre, "profileless_vre", return_value=[]))
                     stack.enter_context(patch.object(orchestrator.h2, "extract_h2_storage", return_value=empty_assets))
                     stack.enter_context(patch.object(orchestrator.h2, "extract_smr", return_value=empty_assets))
+                    stack.enter_context(patch.object(orchestrator.h2, "extract_h2_adequacy", return_value=empty_assets))
                     stack.enter_context(patch.object(orchestrator.xb, "build_boundary_imports", return_value=empty_assets))
                     stack.enter_context(patch.object(orchestrator.dmd, "run", return_value=(demand, electricity, hydrogen)))
                     stack.enter_context(patch.object(orchestrator.techno, "build_cost_table", return_value=empty_assets))

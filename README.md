@@ -46,6 +46,15 @@ unreachable under this estimate, the build fails; G9 also rejects negative inflo
 It does not add a spill variable or account for actual dispatch, so the resulting
 inputs can still require additional spill or be infeasible in the full model.
 
+**TYNDP H2 Adequacy Units** are included at the published node-level capacities in
+`h2_adequacy_capacity.csv`. The TYNDP dashboards call them generic adequacy units and
+do not specify a fuel or process. The model uses the explicit user-selected proxy
+`SMR` in 2030/2035 and `SMR-CCS` in 2040/2050, with dispatch economics derived from
+the nearest-year technology rows in `Hydrogen/SMR.xlsx`; the existing 90% CCS capture
+assumption applies. This is not a TYNDP technology identification: it changes dispatch
+merit order and assigns emissions relative to the dashboard's unspecified treatment.
+The capacity CSV records source dashboard files and preserves multi-node allocations.
+
 **H2 seasonal storage** (`config.H2_STORAGE_SEASONAL_AS_HOURLY = True`)
 `NLh2_H2_Storage_Monthly` was the only `use_inter_period_constraints=true` asset, which routed it to the
 inter-period level variable — meaningless under this build's single annual timeframe, so

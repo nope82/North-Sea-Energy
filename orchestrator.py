@@ -186,6 +186,7 @@ def assemble():
             "generation / imports (watch their ENS).")
     current_h2s = h2.extract_h2_storage(YEAR)
     current_smr = h2.extract_smr(YEAR)
+    h2_adequacy = h2.extract_h2_adequacy(YEAR)
     if capacity_year != YEAR:
         h2s = _with_previous_baseline(
             current_h2s, h2.extract_h2_storage(capacity_year), capacity_year)
@@ -200,7 +201,7 @@ def assemble():
     config.note_approximation(
         "Offshore wind folded radially into onshore nodes; no dedicated offshore hub nodes yet "
         "(Register offshore default = radial, hubs where non-radial — hubs deferred).")
-    supply = pd.concat([cap, h2s, smr], ignore_index=True)
+    supply = pd.concat([cap, h2s, smr, h2_adequacy], ignore_index=True)
     supply = supply.drop_duplicates("asset").reset_index(drop=True)
 
     # boundary electricity imports from out-of-perimeter neighbours (FR, NO)
@@ -270,12 +271,13 @@ def assemble():
     # SMR carries its own cost fields from the extractor. Fold its gas-fuel (commodity) INTO
     # operational_cost so the SRMC is all-in (VO&M + CO2 + fuel) like the thermal fleet — the flow's
     # commodity_price/producer_efficiency are blanked at flow-build (cost double-count fix #1).
-    for _, r in smr.iterrows():
-        cost_by_asset.setdefault(r["asset"], {})
-        cost_by_asset[r["asset"]].update(
-            operational_cost=float(r.get("operational_cost", 0.0)) + float(r.get("commodity_price", 0.0)),
-            commodity_price=r.get("commodity_price", 0.0),
-            producer_efficiency=r.get("efficiency", 1.0))
+    for producer_assets in (smr, h2_adequacy):
+        for _, r in producer_assets.iterrows():
+            cost_by_asset.setdefault(r["asset"], {})
+            cost_by_asset[r["asset"]].update(
+                operational_cost=float(r.get("operational_cost", 0.0)) + float(r.get("commodity_price", 0.0)),
+                commodity_price=r.get("commodity_price", 0.0),
+                producer_efficiency=r.get("efficiency", 1.0))
     cap_by_asset = supply.set_index("asset")["capacity_mw"].to_dict()
     type_by_asset = supply.set_index("asset")["tulipa_type"].to_dict()
 
@@ -642,7 +644,7 @@ def assemble():
     return frames, dict(supply=supply, demand=demand_assets, peaks=peaks,
                         e_nodes=e_nodes, h2_nodes=h2_nodes, costs=costs,
                         elec_wide=elec_wide, h2_wide=h2_wide, missing_vre=missing_vre,
-                        heat=heat_ctx, synfuels=synfuel_ctx)
+                        heat=heat_ctx, synfuels=synfuel_ctx, h2_adequacy=h2_adequacy)
 
 
 # table name -> output filename (preserve 2024 hyphenated interface names)
@@ -687,6 +689,8 @@ def export(frames):
         f"investment: {getattr(config, 'ENABLE_INVESTMENT', False)} "
         f"(CCGT/OCGT_new + Nuclear, costs_harmonised.csv, r=0.04 real) | "
         f"voll_eur_mwh: {config.ENS_PRICE_EUR_PER_MWH}\n"
+        f"h2_adequacy_technology: {config.H2_ADEQUACY_TECH_BY_YEAR[config.SELECTED_YEAR]} "
+        "(user-directed proxy; TYNDP labels capacity generically)\n"
         f"data_folder: {config.DATA_2026}\n"
         f"corrections: {getattr(config, 'CORRECTIONS', 'baseline')} (price-formation review)\n"
         f"tulipa_input_schema: {config.TULIPA_INPUT_SCHEMA}\n"

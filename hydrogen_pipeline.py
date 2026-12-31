@@ -33,6 +33,7 @@ def _smr_dispatch_economics(year, heat_rate, vom, ccs_on):
         "commodity_price": gas_price_gj * heat_rate,
         "operational_cost": vom + (effective_ef / 1000.0) * heat_rate
                             * prices["co2_price_eur_per_t"],
+        "emission_factor": effective_ef / 1000.0 * heat_rate,
     }
 
 
@@ -65,6 +66,58 @@ def smr_investment_dispatch(year, ccs_on):
     result = _smr_dispatch_economics(year, heat_rate, vom, bool(ccs_on))
     result["source_year"] = source_year
     return result
+
+
+def extract_h2_adequacy(year=None) -> pd.DataFrame:
+    """Build source-capacity H2 adequacy assets with the configured technology proxy."""
+    year = year or config.SELECTED_YEAR
+    path = config.REPO / "h2_adequacy_capacity.csv"
+    source = pd.read_csv(path)
+    selected = source[pd.to_numeric(source["year"], errors="coerce").eq(year)].copy()
+    selected = selected[selected["node"].map(lambda node: common.in_scope(str(node).strip()))]
+    columns = ["node", "asset", "tulipa_type", "carrier", "capacity_mw", "efficiency",
+               "operational_cost", "commodity_price", "emission_factor", "technology_assumption",
+               "source", "pemmdb_sheet"]
+    if selected.empty:
+        return pd.DataFrame(columns=columns)
+
+    technology = config.H2_ADEQUACY_TECH_BY_YEAR.get(year)
+    if technology not in {"SMR", "SMR_CCS"}:
+        raise ValueError(f"No H2 adequacy technology mapping for TYNDP year {year}")
+    if selected["node"].duplicated().any():
+        duplicates = sorted(selected.loc[selected["node"].duplicated(False), "node"].unique())
+        raise ValueError(f"Duplicate H2 adequacy capacity rows for {year}: {duplicates}")
+
+    ccs_on = technology == "SMR_CCS"
+    economics = smr_investment_dispatch(year, ccs_on)
+    stem = "Steam_methane_reformer_CCS" if ccs_on else "Steam_methane_reformer"
+    rows = []
+    for _, row in selected.iterrows():
+        capacity = float(pd.to_numeric(row["capacity_mw"], errors="coerce"))
+        if not capacity > 0:
+            raise ValueError(f"Non-positive H2 adequacy capacity for {row['node']} in {year}")
+        node = str(row["node"]).strip()
+        rows.append(dict(
+            node=node,
+            asset=f"{node}_{stem}_Adequacy",
+            tulipa_type="producer",
+            carrier="hydrogen",
+            capacity_mw=capacity,
+            efficiency=economics["producer_efficiency"],
+            operational_cost=economics["operational_cost"],
+            commodity_price=economics["commodity_price"],
+            emission_factor=economics["emission_factor"],
+            technology_assumption=technology,
+            source=str(row["source"]),
+            pemmdb_sheet="H2 Adequacy",
+        ))
+    config.note_assumption(
+        f"TYNDP H2 Adequacy Units represented as {technology} for {year} by user decision; "
+        f"{len(rows)} units / {sum(r['capacity_mw'] for r in rows):.0f} MW. Capacities from "
+        f"{path.name}; dispatch economics and emission factor from Hydrogen/SMR.xlsx "
+        f"(nearest source year {economics['source_year']}); SMR-CCS capture is "
+        f"{SMR_CCS_CAPTURE:.0%}. TYNDP itself supplies no named technology for these units.")
+    return pd.DataFrame(rows, columns=columns)
 
 
 def extract_h2_storage(year=None) -> pd.DataFrame:

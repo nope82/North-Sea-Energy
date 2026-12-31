@@ -1,0 +1,26 @@
+year,node,capacity_mw,source
+2030,BGh2,500,NT+_TimeSeriesDashboard/2030/Weather scenario 003/BG_TimeSeriesDashboard_TY2030_WS003_SoS.xlsx
+2030,IEh2,500,NT+_TimeSeriesDashboard/2030/Weather scenario 003/IE_TimeSeriesDashboard_TY2030_WS003_SoS.xlsx
+2030,LUh2,500,NT+_TimeSeriesDashboard/2030/Weather scenario 003/LU_TimeSeriesDashboard_TY2030_WS003_SoS.xlsx
+2035,IEh2,1000,NT+_TimeSeriesDashboard/2035/Weather scenario 032/IE_TimeSeriesDashboard_TY2035_WS032_SoS.xlsx
+2035,LUh2,500,NT+_TimeSeriesDashboard/2035/Weather scenario 032/LU_TimeSeriesDashboard_TY2035_WS032_SoS.xlsx
+2035,ROh2,1000,NT+_TimeSeriesDashboard/2035/Weather scenario 032/RO_TimeSeriesDashboard_TY2035_WS032_SoS.xlsx
+2035,SEh2,3500,NT+_TimeSeriesDashboard/2035/Weather scenario 032/SE_TimeSeriesDashboard_TY2035_WS032_SoS.xlsx
+2040,EEh2,500,NT+_TimeSeriesDashboard/2040/Weather scenario 071/EE_TimeSeriesDashboard_TY2040_WS071_SoS.xlsx
+2040,FIh2,1000,NT+_TimeSeriesDashboard/2040/Weather scenario 071/FI_TimeSeriesDashboard_TY2040_WS071_SoS.xlsx
+2040,FIh2N,500,NT+_TimeSeriesDashboard/2040/Weather scenario 071/FI_TimeSeriesDashboard_TY2040_WS071_SoS.xlsx
+2040,FIh2S,1000,NT+_TimeSeriesDashboard/2040/Weather scenario 071/FI_TimeSeriesDashboard_TY2040_WS071_SoS.xlsx
+2040,GRh2,500,NT+_TimeSeriesDashboard/2040/Weather scenario 071/GR_TimeSeriesDashboard_TY2040_WS071_SoS.xlsx
+2040,IEh2,1500,NT+_TimeSeriesDashboard/2040/Weather scenario 071/IE_TimeSeriesDashboard_TY2040_WS071_SoS.xlsx
+2040,LTh2Z1,500,NT+_TimeSeriesDashboard/2040/Weather scenario 071/LT_TimeSeriesDashboard_TY2040_WS071_SoS.xlsx
+2040,PLh2,4500,NT+_TimeSeriesDashboard/2040/Weather scenario 071/PL_TimeSeriesDashboard_TY2040_WS071_SoS.xlsx
+2040,ROh2,2000,NT+_TimeSeriesDashboard/2040/Weather scenario 071/RO_TimeSeriesDashboard_TY2040_WS071_SoS.xlsx
+2040,SEh2,8000,NT+_TimeSeriesDashboard/2040/Weather scenario 071/SE_TimeSeriesDashboard_TY2040_WS071_SoS.xlsx
+2050,EEh2,500,NT+_TimeSeriesDashboard/2050/Weather scenario 091/EE_TimeSeriesDashboard_TY2050_WS091_SoS.xlsx
+2050,FIh2,2500,NT+_TimeSeriesDashboard/2050/Weather scenario 091/FI_TimeSeriesDashboard_TY2050_WS091_SoS.xlsx
+2050,FIh2N,500,NT+_TimeSeriesDashboard/2050/Weather scenario 091/FI_TimeSeriesDashboard_TY2050_WS091_SoS.xlsx
+2050,FIh2S,2000,NT+_TimeSeriesDashboard/2050/Weather scenario 091/FI_TimeSeriesDashboard_TY2050_WS091_SoS.xlsx
+2050,IEh2,2000,NT+_TimeSeriesDashboard/2050/Weather scenario 091/IE_TimeSeriesDashboard_TY2050_WS091_SoS.xlsx
+2050,LTh2,500,NT+_TimeSeriesDashboard/2050/Weather scenario 091/LT_TimeSeriesDashboard_TY2050_WS091_SoS.xlsx
+2050,PTh2,1000,NT+_TimeSeriesDashboard/2050/Weather scenario 091/PT_TimeSeriesDashboard_TY2050_WS091_SoS.xlsx
+2050,SEh2,11500,NT+_TimeSeriesDashboard/2050/Weather scenario 091/SE_TimeSeriesDashboard_TY2050_WS091_SoS.xlsx

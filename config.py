@@ -570,6 +570,14 @@ STORAGE_CHARGE_COST_EUR_MWH = 0.0
 # [M6] price of unserved hydrogen; None = ENS_PRICE_EUR_PER_MWH. 3000 is INFERRED (highest hydrogen
 #      price in the TYNDP dashboard), not published.
 H2_ENS_PRICE_EUR_PER_MWH = None
+# User-directed proxy for TYNDP's generic H2 Adequacy Units. TYNDP publishes capacity and dispatch,
+# but no named fuel/process; this mapping is therefore a modelling assumption, not source metadata.
+H2_ADEQUACY_TECH_BY_YEAR = {
+    2030: "SMR",
+    2035: "SMR",
+    2040: "SMR_CCS",
+    2050: "SMR_CCS",
+}
 # The exported CSV contract is directly TulipaEnergyModel 0.23.2.
 TULIPA_INPUT_SCHEMA = "0.23.2"
 
